@@ -89,6 +89,20 @@ class PlanningTests(unittest.TestCase):
         )
         self.assertEqual(set(tips), {"trend", "absence", "tasks", "time", "load", "practice", "start"})
 
+    def test_past_exam_comparison(self):
+        app = AppTest.from_file(str(Path(__file__).resolve().parents[1] / "app.py"), default_timeout=30).run()
+        app.selectbox(key="language").set_value("kk").run()
+        app.radio(key="intl_stage").set_value("late").run()
+        before = [m.value for m in app.metric]
+        app.checkbox(key="plan_compare").set_value(True).run()
+        app.number_input(key="plan_gap").set_value(-5.0).run()
+        self.assertIn("75.50", [m.value for m in app.metric])
+        app.number_input(key="plan_gap").set_value(40.0).run()
+        self.assertEqual(before, [m.value for m in app.metric])
+        app.number_input(key="plan_gap").set_value(-30.0).run()
+        self.assertEqual(before, [m.value for m in app.metric])
+        self.assertFalse(app.exception)
+
     def test_plan_answers_never_change_predictions(self):
         for lang in ("ru", "kk", "en"):
             app = AppTest.from_file(
@@ -102,6 +116,7 @@ class PlanningTests(unittest.TestCase):
             before = [m.value for m in app.metric]
             self.assertTrue(before)
             app.checkbox(key="plan_stress").set_value(True).run()
+            app.checkbox(key="plan_fatigue").set_value(True).run()
             app.number_input(key="plan_missed").set_value(2).run()
             self.assertEqual(before, [m.value for m in app.metric])
             self.assertFalse(app.exception)

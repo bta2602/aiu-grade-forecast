@@ -43,7 +43,7 @@ def simulate(r1, r2, exam, goal):
     }
 
 
-def study_actions(*, r1, r2, missed, late, hours, courses, stress, motivation, flag):
+def study_actions(*, r1, r2, missed, late, hours, courses, stress, motivation, flag, fatigue=False):
     """Transparent planning rules. Never feed self-reported circumstances into inference."""
     tips = []
     if flag or r1 < 50 or (r2 is not None and (r1 + r2) < 100):
@@ -58,6 +58,8 @@ def study_actions(*, r1, r2, missed, late, hours, courses, stress, motivation, f
         tips.append("practice")
     if motivation:
         tips.append("start")
+    if fatigue:
+        tips.append("break")
     if hours is not None:
         tips.append("time" if hours > 0 else "busy")
     if courses is not None and courses > 1:

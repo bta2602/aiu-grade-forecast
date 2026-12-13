@@ -197,6 +197,70 @@ def scenario(r1, r2, result):
             )
             + f"  {diff:+.2f}"
         )
+    if st.checkbox(
+        t(
+            "Сравнить с моими прошлыми экзаменами",
+            "Бұрынғы емтихандарыммен салыстыру",
+            "Compare with my past exams",
+        ),
+        key="plan_compare",
+    ):
+        gap = st.number_input(
+            t(
+                "Обычная разница между экзаменом и средним рейтингом",
+                "Емтихан балы мен орташа рейтингтің әдеттегі айырмасы",
+                "Usual exam score minus average rating",
+            ),
+            -100.0,
+            100.0,
+            None,
+            step=0.5,
+            key="plan_gap",
+        )
+        st.caption(
+            t(
+                "Пример. Если раньше средний рейтинг был 80, а экзамен 75, введи −5. Это отдельный сценарий.",
+                "Мысалы, бұрын орташа рейтинг 80, емтихан балы 75 болса, −5 енгізіңіз. Бұл жеке сценарий.",
+                "For example, enter −5 for an average rating of 80 and an exam score of 75. This is a separate scenario.",
+            )
+        )
+        if gap is not None:
+            past_exam = (r1 + second) / 2 + gap
+            if not 0 <= past_exam <= 100:
+                st.info(
+                    t(
+                        "С такой разницей балл выходит за пределы 0–100.",
+                        "Мұндай айырмамен емтихан балы 0–100 ауқымынан шықты.",
+                        "This difference puts the exam score outside the 0–100 range.",
+                    )
+                )
+            else:
+                past = simulate(r1, second, past_exam, goal)
+                st.write(
+                    t(
+                        "Экзамен при той же разнице",
+                        "Айырма сақталса, емтихан балы",
+                        "Exam with the same gap",
+                    ),
+                    f"{past_exam:.2f}",
+                )
+                if past["final"] is None:
+                    st.warning(
+                        t(
+                            "При экзамене ниже 50 итог не выставляется.",
+                            "Емтихан балы 50-ден төмен болса, қорытынды қойылмайды.",
+                            "No final grade when the exam is below 50.",
+                        )
+                    )
+                else:
+                    st.metric(
+                        t(
+                            "Итог при той же разнице",
+                            "Айырма сақталса, қорытынды балл",
+                            "Final with the same gap",
+                        ),
+                        f"{past['final']:.2f}",
+                    )
 
 
 def plan(r1, r2, result):
@@ -224,6 +288,7 @@ def plan(r1, r2, result):
             t("Волнуюсь перед экзаменом", "Емтихан алдында қобалжимын", "I feel stressed about the exam"),
             key="plan_stress",
         )
+        fatigue = st.checkbox(t("Быстро устаю", "Тез шаршаймын", "I get tired quickly"), key="plan_fatigue")
     with b:
         late = st.number_input(
             t("Несданных заданий", "Тапсырылмаған жұмыс саны", "Outstanding assignments"),
@@ -280,6 +345,11 @@ def plan(r1, r2, result):
             "Бір тапсырмаға 10 минут бөліп бастаңыз.",
             "Start with a single ten-minute task.",
         ),
+        "break": t(
+            "Раздели подготовку на короткие занятия с перерывами. Сложную тему поставь первой.",
+            "Дайындықты үзілісі бар қысқа бөліктерге бөліңіз. Күрделі тақырыптан бастаңыз.",
+            "Use short study sessions with breaks. Start with the most demanding topic.",
+        ),
         "time": t(
             f"При равном распределении времени на предмет доступно около {mins} мин. в неделю.",
             f"Уақытты тең бөлгенде бір пәнге аптасына шамамен {mins} минут тиеді.",
@@ -313,6 +383,7 @@ def plan(r1, r2, result):
                 courses=courses,
                 stress=stress,
                 motivation=motivation,
+                fatigue=fatigue,
                 flag=result.get("review_flag"),
             )
         )
