@@ -4,15 +4,31 @@ import io
 import json
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from openpyxl import Workbook
 from streamlit.testing.v1 import AppTest
 
-from grade_forecast.model import DEFAULT_ARTIFACTS, load_bundle, predict
-from grade_forecast.uploads import (
-    excel_sheets, guess_columns, rating_forecasts, read_grade_file,
-    results_csv, sample_file, single_transcript_columns, transcript_history, weekly_forecasts,
+from grade_forecast.model import (
+    DEFAULT_ARTIFACTS,
+    load_bundle,
+    predict,
+    predict_batch,
+    score_matrix,
 )
+from grade_forecast.uploads import (
+    excel_sheets,
+    guess_columns,
+    ongoing_courses,
+    rating_forecasts,
+    read_grade_file,
+    results_csv,
+    sample_file,
+    single_transcript_columns,
+    transcript_history,
+    weekly_forecasts,
+)
+from grade_forecast.validation import predict_weekly
 
 
 class GradebookTests(unittest.TestCase):
@@ -39,6 +55,45 @@ class GradebookTests(unittest.TestCase):
         self.assertIsNone(mapping["r1"])
         with self.assertRaisesRegex(ValueError, "Р1"):
             rating_forecasts(frame, mapping, self.bundle)
+
+    def test_batch_matches_manual_in_original_order_and_scores_once_per_model(self):
+        records = [(0, 0, None), (72, None, 77), (100, None, None),
+                   (52, 48, 0), (75, 80, 95), (75, 80, None)] * 2
+        with patch("grade_forecast.model.score_matrix", wraps=score_matrix) as score:
+            batch = predict_batch(self.bundle, records)
+            self.assertLessEqual(score.call_count, 4)
+        for result, (r1, r2, prior) in zip(batch, records, strict=True):
+            manual = predict(self.bundle, r1, r2, prior_average=prior)
+            manual.pop("explanation")
+            self.assertEqual(result, manual)
+        self.assertEqual(predict_batch(self.bundle, []), [])
+
+    def test_weekly_upload_never_combines_different_student_ids(self):
+        data = "Пән;Апта;Дәріс;Студент коды\nJava;1;79;A\nJava;2;95;B\nWeb;1;80;B"
+        frame = read_grade_file("weekly.csv", data.encode())
+        mapping = guess_columns(frame, ["course", "week", "lecture"])
+        result = weekly_forecasts(frame, mapping, self.weekly, 3)
+        self.assertIn("одного студента", result.at[0, "Статус"])
+        self.assertEqual(result.at[1, "Статус"], "Прогноз готов")
+
+    def test_history_respects_student_and_academic_year_in_kazakh(self):
+        data = ("Семестр;Мәртебе;Қорытынды;ЖСН;Оқу жылы\n"
+                "1;аяқталды;77;001;2025\n1;оқылуда;;002;2026")
+        frame = read_grade_file("grades.csv", data.encode())
+        self.assertIsNone(single_transcript_columns(frame))
+        frame.at[3, "ЖСН"] = "001"
+        with self.assertRaisesRegex(ValueError, "учебных годах"):
+            transcript_history(frame)
+        frame.at[3, "Семестр"] = "3"
+        self.assertEqual(transcript_history(frame).loc[ongoing_courses(frame)].tolist(), [77])
+
+    def test_weekly_manual_accepts_decimal_comma_like_csv(self):
+        marks = {"lecture": ["78,5", "", ""], "lab": [""] * 3, "self_work": [""] * 3}
+        manual = predict_weekly(self.weekly, 3, marks)
+        frame = read_grade_file("weekly.csv", b"Course;Week;Lecture\nJava;1;78,5")
+        mapping = guess_columns(frame, ["course", "week", "lecture"])
+        result = weekly_forecasts(frame, mapping, self.weekly, 3)
+        self.assertEqual(result.at[0, "Итог"], manual["prediction"])
 
     def test_xlsx_sheet_selection_and_export(self):
         book = Workbook()

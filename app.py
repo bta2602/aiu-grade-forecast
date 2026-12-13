@@ -26,6 +26,7 @@ from grade_forecast.uploads import (
     ALIASES,
     excel_sheets,
     guess_columns,
+    ongoing_courses,
     rating_forecasts,
     read_grade_file,
     results_csv,
@@ -310,7 +311,7 @@ def upload_page(bundle, weekly_available):
         weekly = mode == "Недельные оценки"
         history = bool(bundle.get("history_stages")) and not weekly
         if weekly:
-            st.write("Одна строка — одна неделя по дисциплине. Можно загрузить сразу несколько дисциплин.")
+            st.write("Одна строка — одна неделя по дисциплине. Для каждой дисциплины загружай оценки только одного студента.")
             horizon = st.radio(
                 "Прогноз по неделям до",
                 [3, 7, 15],
@@ -412,17 +413,13 @@ def upload_page(bundle, weekly_available):
                 )
                 if derive:
                     derived = transcript_history(frame)
-            status_column = guess_columns(frame, ["status"])["status"]
-            if status_column:
-                ongoing = frame[status_column].map(
-                    lambda s: "" if s is None else str(s).strip().casefold().replace("ё", "е")
-                ).isin(["in_progress", "в процессе", "изучается"])
-                if ongoing.any() and (~ongoing).any() and st.checkbox(
-                    "Показать только текущие дисциплины",
-                    value=True,
-                    key=f"current_courses_{sha256(payload).hexdigest()[:16]}_{sheet}",
-                ):
-                    frame = frame.loc[ongoing]
+            ongoing = ongoing_courses(frame)
+            if ongoing is not None and st.checkbox(
+                "Показать только текущие дисциплины",
+                value=True,
+                key=f"current_courses_{sha256(payload).hexdigest()[:16]}_{sheet}",
+            ):
+                frame = frame.loc[ongoing]
             results = rating_forecasts(frame, mapping, bundle, derived_history=derived)
     except ValueError as exc:
         st.warning(str(exc))
@@ -536,7 +533,18 @@ def render_math_formulas_section():
         )
 
     render_formula_card(
-        "5. Метрики качества на отложенной тестовой выборке",
+        "5. Базовое правило, линейная регрессия и CatBoost",
+        "Рейтинги периодов",
+        "Базовое правило использует первый рейтинг для прогноза итога и среднее двух рейтингов для прогноза экзамена. Линейная модель складывает взвешенные признаки, а CatBoost суммирует поправки деревьев.",
+        r"\begin{gathered}\hat G_{\mathrm{base}}=P_1,\quad\hat E_{\mathrm{base}}=(P_1+P_2)/2\\[6pt]f_{\mathrm{linear}}(x)=\beta_0+\sum_j\beta_jx_j\\[6pt]f_{\mathrm{CatBoost}}(x)=b+\eta\sum_{m=1}^{M}T_m(x)\end{gathered}",
+        variables=[
+            ("x", "доступные рейтинги и средний балл прошлых семестров, если он указан"),
+            ("Tₘ(x)", "поправка дерева до умножения на скорость обучения"),
+            ("M = 250, η = 0,07", "число деревьев и скорость обучения"),
+        ],
+    )
+    render_formula_card(
+        "6. Метрики качества на отложенной тестовой выборке",
         "Валидация и тест",
         "Выбор победителя осуществляется по минимальной средней абсолютной ошибке (MAE) на валидации; дополнительно контролируются RMSE, смещение (Bias) и R².",
         r"\begin{gathered} \text{MAE} = \frac{1}{n}\sum_{i=1}^{n}|y_i - \hat{y}_i|, \qquad \text{RMSE} = \sqrt{\frac{1}{n}\sum_{i=1}^{n}(y_i - \hat{y}_i)^2} \\[6pt] \text{Bias} = \frac{1}{n}\sum_{i=1}^{n}(\hat{y}_i - y_i), \qquad R^2 = 1 - \frac{\sum_{i=1}^{n}(y_i - \hat{y}_i)^2}{\sum_{i=1}^{n}(y_i - \bar{y})^2} \end{gathered}",

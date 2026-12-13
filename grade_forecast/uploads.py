@@ -5,37 +5,38 @@ import io
 import math
 import re
 from pathlib import Path
-from zipfile import BadZipFile, ZipFile
 from xml.etree.ElementTree import ParseError
+from zipfile import BadZipFile, ZipFile
 
 import pandas as pd
 
 from grade_forecast.history import previous_average
-from grade_forecast.model import predict
+from grade_forecast.model import predict_batch
 from grade_forecast.validation import COMPONENT_WEIGHTS, numeric_mark, predict_weekly
-
 
 MAX_BYTES = 5 * 1024 * 1024
 MAX_ROWS = 5000
 MAX_COLUMNS = 150
 ALIASES = {
-    "course": ["Пән", "Course", "Дисциплина", "Предмет", "Курс", "course_name", "course", "course_id"],
+    "course": ["Дисциплина", "Пән", "Предмет", "Курс", "course_name", "course", "course_id"],
     "r1": ["Р1", "R1", "Рейтинг 1", "Рейтинг за первый период", "Rat1", "Rating 1"],
     "r2": ["Р2", "R2", "Рейтинг 2", "Рейтинг за второй период", "Rat2", "Rating 2"],
-    "prior_average": ["Бұрынғы орташа балл", "Средний балл прошлых семестров", "prior_average"],
-    "week": ["Апта", "Неделя", "Week"],
-    "lecture": ["Дәріс", "Лекции", "Лекция", "lecture"],
-    "lab": ["Зертханалық", "Лабораторные", "Лабораторная", "lab"],
-    "self_work": ["Өзіндік жұмыс", "Самостоятельные", "Самостоятельная работа", "self_work", "СРС"],
+    "prior_average": ["Средний балл прошлых семестров", "Бұрынғы орташа балл", "prior_average"],
+    "week": ["Неделя", "Апта", "Week"],
+    "lecture": ["Лекции", "Дәріс", "Лекция", "lecture"],
+    "lab": ["Лабораторные", "Зертханалық", "Зертханалық жұмыс", "Лабораторная", "lab", "Laboratory"],
+    "self_work": ["Самостоятельные", "Өзіндік жұмыс", "Самостоятельная работа", "self_work", "СРС", "Independent work"],
     "mc1": ["РК1", "RK1", "MC1"],
     "mc2": ["РК2", "RK2", "MC2"],
-    "semester": ["semester", "Семестр", "Номер семестра"],
-    "status": ["Мәртебе", "status", "Статус", "Статус дисциплины"],
-    "final": ["Қорытынды", "final_grade", "Итог", "Итоговая оценка"],
+    "semester": ["Семестр", "semester", "Номер семестра", "Семестр нөмірі"],
+    "status": ["Статус", "Мәртебе", "status", "Статус дисциплины"],
+    "final": ["Итог", "Қорытынды", "Қорытынды баға", "final_grade", "Final", "Итоговая оценка"],
 }
 STUDENT_KEYS = ("student", "student_id", "student_code", "student_name", "student number",
                 "student identifier", "learner_id", "user_id", "Студент", "ID студента",
-                "Код студента", "Личный номер", "Номер зачетки", "ИИН", "ФИО", "ФИО студента")
+                "Код студента", "Личный номер", "Номер зачетки", "ИИН", "ФИО", "ФИО студента",
+                "Студенттің аты-жөні", "Аты-жөні", "Студент коды", "Студенттің коды",
+                "Студент ID", "Студент нөмірі", "ЖСН")
 COMPLETED = {"аяқталды", "аяқталған", "completed", "завершен", "завершена", "завершено"}
 PASS_GRADES = {"сынақ", "есептелді", "зачет", "зачёт", "pass", "passed", "credit", "credited"}
 STATUS = {
@@ -185,8 +186,6 @@ def read_grade_file(filename, payload, sheet=None):
 
 
 def _score(value, label):
-    if isinstance(value, str):
-        value = value.strip().replace(",", ".")
     try:
         return numeric_mark(value)
     except ValueError as exc:
@@ -198,17 +197,28 @@ def _cell(row, mapping, field):
     return row[column] if column else None
 
 
-def single_transcript_columns(frame):
-    fields = guess_columns(frame, ("semester", "status", "final"))
-    if not all(fields.values()):
-        return None
+def _consistent_student(frame):
     student_keys = set(map(_name, STUDENT_KEYS))
     for column in frame.columns:
         if _name(column) in student_keys:
             values = frame[column].map(_text)
             if values.eq("").any() or values.nunique() != 1:
-                return None
-    return fields
+                return False
+    return True
+
+
+def single_transcript_columns(frame):
+    fields = guess_columns(frame, ("semester", "status", "final"))
+    return fields if all(fields.values()) and _consistent_student(frame) else None
+
+
+def ongoing_courses(frame):
+    """Filter only after computing history over the entire transcript."""
+    column = guess_columns(frame, ["status"])["status"]
+    if not column:
+        return None
+    mask = frame[column].map(_name).isin({"inprogress", "впроцессе", "изучается", "оқылуда", "оқужүріпжатыр"})
+    return mask if mask.any() and not mask.all() else None
 
 
 def transcript_history(frame):
@@ -218,7 +228,7 @@ def transcript_history(frame):
     term = pd.to_numeric(frame[columns["semester"]], errors="coerce")
     if term.isna().any() or not (term.ge(0) & term.mod(1).eq(0)).all():
         raise ValueError("Укажи целый сквозной номер семестра в каждой строке ведомости.")
-    year = next((c for c in frame if _name(c) in {"academicyear", "учебныйгод"}), None)
+    year = next((c for c in frame if _name(c) in {"academicyear", "учебныйгод", "оқужылы"}), None)
     if year and frame[year].map(_text).groupby(term).nunique().gt(1).any():
         raise ValueError("Номер семестра повторяется в разных учебных годах. Укажи сквозную нумерацию семестров.")
     completed = frame[columns["status"]].map(lambda s: _text(s).casefold().replace("ё", "е")).isin(COMPLETED)
@@ -235,6 +245,7 @@ def rating_forecasts(frame, mapping, bundle, *, derived_history=None):
     if not mapping.get("r1"):
         raise ValueError("Укажи столбец с рейтингом первого периода (Р1).")
     rows = []
+    pending = []
     for number, row in frame.iterrows():
         course = _text(_cell(row, mapping, "course"))
         output = {"Строка": number, "Дисциплина": course, "Этап": None, "Итог": None, "Экзамен": None}
@@ -243,21 +254,24 @@ def rating_forecasts(frame, mapping, bundle, *, derived_history=None):
             r2 = _cell(row, mapping, "r2")
             r2 = _score(r2, "Р2") if _text(r2) else None
             prior = _cell(row, mapping, "prior_average")
-            kwargs = {}
             if _text(prior):
-                kwargs["prior_average"] = _score(prior, "Средний балл прошлых семестров")
+                prior = _score(prior, "Средний балл прошлых семестров")
             elif derived_history is not None and pd.notna(derived_history.at[number]):
-                kwargs["prior_average"] = float(derived_history.at[number])
-            result = predict(bundle, r1, r2, **kwargs)
-            output.update({"Этап": "После РК1" if r2 is None else "После РК2",
-                           "Итог": result["final_grade"], "Экзамен": result["exam_score"],
-                           "Статус": STATUS[result["status"]]})
-            if mapping.get("prior_average") or derived_history is not None:
-                output["История учтена"] = "Да" if result.get("history_used") else "Нет"
-                output["Средний прошлых семестров"] = kwargs.get("prior_average")
+                prior = _score(derived_history.at[number], "Средний балл прошлых семестров")
+            else:
+                prior = None
+            pending.append((output, (r1, r2, prior)))
         except ValueError as exc:
             output["Статус"] = str(exc)
         rows.append(output)
+    forecasts = predict_batch(bundle, (inputs for _, inputs in pending))
+    for (output, (_, r2, prior)), result in zip(pending, forecasts, strict=True):
+        output.update({"Этап": "После РК1" if r2 is None else "После РК2",
+                       "Итог": result["final_grade"], "Экзамен": result["exam_score"],
+                       "Статус": STATUS[result["status"]]})
+        if mapping.get("prior_average") or derived_history is not None:
+            output["История учтена"] = "Да" if result["history_used"] else "Нет"
+            output["Средний прошлых семестров"] = prior
     return pd.DataFrame(rows)
 
 
@@ -276,6 +290,8 @@ def weekly_forecasts(frame, mapping, report, horizon):
         try:
             if not course:
                 raise ValueError("Укажи название дисциплины.")
+            if not _consistent_student(group):
+                raise ValueError("Проверь идентификаторы. Для одной дисциплины нужны оценки одного студента.")
             marks = {activity: [None] * horizon for activity in COMPONENT_WEIGHTS}
             written = set()
             controls = {}
@@ -318,10 +334,10 @@ def weekly_forecasts(frame, mapping, report, horizon):
     return pd.DataFrame(results)
 
 
-def results_csv(results):
+def results_csv(results, *, course_column="Дисциплина", decimal=","):
     # An uploaded name may resemble a spreadsheet formula when the export is opened.
     safe = results.copy()
-    safe["Дисциплина"] = safe["Дисциплина"].map(
+    safe[course_column] = safe[course_column].map(
         lambda name: "'" + name if name.lstrip().startswith(("=", "+", "-", "@")) else name
     )
-    return safe.to_csv(index=False, sep=";", decimal=",", float_format="%.2f").encode("utf-8-sig")
+    return safe.to_csv(index=False, sep=";", decimal=decimal, float_format="%.2f").encode("utf-8-sig")

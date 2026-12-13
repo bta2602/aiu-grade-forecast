@@ -120,6 +120,8 @@ def export_ridge(features, target):
 
 
 def numeric_mark(value):
+    if isinstance(value, str):
+        value = value.strip().replace(",", ".")
     if isinstance(value, (bool, np.bool_)):
         raise ValueError("Оценка должна быть числом от 0 до 100.")
     try:
