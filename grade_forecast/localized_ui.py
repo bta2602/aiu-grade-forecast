@@ -10,6 +10,7 @@ import pandas as pd
 import streamlit as st
 
 from grade_forecast.model import load_bundle, predict
+from grade_forecast.planner_ui import context_comparison, other_input, planner, show_journal
 from grade_forecast.ui_theme import build_theme_css
 from grade_forecast.uploads import (
     ALIASES,
@@ -48,6 +49,10 @@ def read(name):
 
 
 LABELS = {
+    "Средний Р1 других предметов": ("Басқа пәндердің орташа Р1 балы", "Other courses R1 mean"),
+    "Другие Р1 учтены": ("Басқа Р1 ескерілді", "Other R1 used"),
+    "Нижняя граница": ("Төменгі шек", "Lower bound"),
+    "Верхняя граница": ("Жоғарғы шек", "Upper bound"),
     "Строка": ("Жол", "Row"),
     "Дисциплина": ("Пән", "Course"),
     "Этап": ("Кезең", "Stage"),
@@ -214,7 +219,7 @@ def translated(value):
 def display_table(data):
     result = data.copy()
     for c in result:
-        if c in ("Этап", "Статус", "История учтена"):
+        if c in ("Этап", "Статус", "История учтена", "Другие Р1 учтены"):
             result[c] = result[c].map(diagnostic if c == "Статус" else translated)
     return result.rename(columns={k: tr(*v) for k, v in LABELS.items()})
 
@@ -271,7 +276,8 @@ def manual(model):
             "Arithmetic mean of completed courses in earlier semesters. Each course has equal weight. Exclude the current semester.",
         )
     )
-    p = predict(model, r1, r2, prior_average=prior)
+    other = other_input(model, r2, prior)
+    p = predict(model, r1, r2, prior_average=prior, other_r1=other)
     if p["final_grade"] is not None:
         st.metric(tr("Қорытынды баға болжамы", "Predicted final grade"), f"{p['final_grade']:.2f} / 100")
     else:
@@ -292,9 +298,15 @@ def manual(model):
             "This forecast is advisory. Errors were very large on the seven test records with final grades below 50. The system does not reliably detect failure risk. Official admission and grades are determined by the university.",
         )
     )
+    planner(r1, r2, p)
     with st.expander(tr("Болжам түсіндірмесі", "Prediction explanation")):
         e = p["explanation"]
-        names = {"r1": "R1", "r2": "R2", "prior_average": tr("Бұрынғы орташа балл", "Prior average")}
+        names = {
+            "r1": "R1",
+            "r2": "R2",
+            "prior_average": tr("Бұрынғы орташа балл", "Prior average"),
+            "other_r1": translated("Средний Р1 других предметов"),
+        }
         st.caption(
             tr(
                 "Үлестер шектеуге дейінгі болжамға қосылады. Екінші кезеңде емтихан түсіндіріледі.",
@@ -334,9 +346,7 @@ def uploads(model):
         key="intl_upload_kind",
     )
     horizon = (
-        st.selectbox(tr("Болжам аптасы", "Forecast week"), [3, 7, 15], key="intl_horizon")
-        if weekly
-        else 15
+        st.selectbox(tr("Болжам аптасы", "Forecast week"), [3, 7, 15], key="intl_horizon") if weekly else 15
     )
     st.caption(
         tr(
@@ -373,13 +383,14 @@ def uploads(model):
         fields = (
             ["course", "week", "lecture", "lab", "self_work", "mc1", "mc2"]
             if weekly
-            else ["course", "r1", "r2", "prior_average"]
+            else ["course", "r1", "r2", "prior_average", "other_r1"]
         )
         labels = {field: translated(ALIASES[field][0]) for field in fields}
         guessed = guess_columns(frame, fields)
         mapping = {}
         with st.expander(
-            tr("Бағандарды сәйкестендіру", "Map columns"), expanded=not all(guessed.values())
+            tr("Бағандарды сәйкестендіру", "Map columns"),
+            expanded=not all(v for k, v in guessed.items() if k != "other_r1"),
         ):
             options = [None, *frame.columns]
             skip = tr("Өткізу", "Skip")
@@ -421,7 +432,20 @@ def uploads(model):
             else rating_forecasts(frame, mapping, model, derived_history=history)
         )
         shown = display_table(result)
-        st.dataframe(shown, hide_index=True, width="stretch")
+        if not weekly:
+            st.caption(
+                tr(
+                    "Басқа пәндердің Р1 орташа балы тек Р2 мен оқу тарихы жоқ кезде ескерілді. Шектер бұрынғы қателерге негізделген, нақты баға одан тыс болуы мүмкін.",
+                    "Other courses’ R1 mean applies only without R2 or history. Bounds use past errors. Actual grades may fall outside them.",
+                )
+            )
+        columns = {
+            translated(field): st.column_config.NumberColumn(format="%.2f")
+            for field in ("Итог", "Экзамен", "Нижняя граница", "Верхняя граница")
+            if translated(field) in shown
+        }
+        columns[translated("Статус")] = st.column_config.TextColumn(width=320)
+        st.dataframe(shown, hide_index=True, width="stretch", column_config=columns)
         csv = results_csv(shown, course_column=translated("Дисциплина"), decimal=tr(",", "."))
         st.download_button(
             tr("Нәтижені жүктеу", "Download results"),
@@ -463,6 +487,7 @@ def weekly_page():
             st.info(tr("Кемінде бір баға енгізіңіз.", "Enter at least one mark."))
         else:
             st.metric(tr("Қорытынды болжам", "Predicted final"), f"{p['prediction']:.2f}")
+            show_journal({k: edited[v].tolist() for k, v in columns.items()}, week)
     except ValueError as exc:
         error(exc)
     st.caption(
@@ -473,7 +498,7 @@ def weekly_page():
     )
 
 
-def evaluation():
+def evaluation(model):
     st.header(tr("Модель сапасы", "Model quality"))
     data = read("public_metrics.json")
     stage = stage_selector(tr("Кезең", "Stage"), "intl_eval_stage")
@@ -519,13 +544,10 @@ def evaluation():
         .round(2),
         hide_index=True,
     )
+    context_comparison(model)
     st.subheader(tr("Апталық тексеріс", "Weekly validation"))
     weekly = pd.DataFrame(
-        [
-            {translated("Неделя"): h["week"], **m}
-            for h in read("weekly.json")["horizons"]
-            for m in h["models"]
-        ]
+        [{translated("Неделя"): h["week"], **m} for h in read("weekly.json")["horizons"] for m in h["models"]]
     )
     weekly["model"] = weekly["model"].map(translated)
     st.dataframe(weekly.rename(columns=metrics).round(2), hide_index=True)
@@ -559,8 +581,6 @@ def main():
         tr("Апталық журнал", "Weekly journal"),
         tr("Модель сапасы", "Model quality"),
     ]
-    page = st.sidebar.radio(
-        tr("Бөлім", "Section"), range(4), format_func=lambda i: pages[i], key="intl_nav"
-    )
+    page = st.sidebar.radio(tr("Бөлім", "Section"), range(4), format_func=lambda i: pages[i], key="intl_nav")
     model = bundle((ROOT / "artifacts/forecast.json").stat().st_mtime_ns)
-    [lambda: manual(model), lambda: uploads(model), weekly_page, evaluation][page]()
+    [lambda: manual(model), lambda: uploads(model), weekly_page, lambda: evaluation(model)][page]()

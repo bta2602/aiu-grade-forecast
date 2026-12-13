@@ -18,6 +18,7 @@ MAX_BYTES = 5 * 1024 * 1024
 MAX_ROWS = 5000
 MAX_COLUMNS = 150
 ALIASES = {
+    "other_r1": ["Средний Р1 других предметов", "Басқа пәндердің орташа Р1 балы", "other_r1", "Other courses R1 mean"],
     "course": ["Дисциплина", "Пән", "Предмет", "Курс", "course_name", "course", "course_id"],
     "r1": ["Р1", "R1", "Рейтинг 1", "Рейтинг за первый период", "Rat1", "Rating 1"],
     "r2": ["Р2", "R2", "Рейтинг 2", "Рейтинг за второй период", "Rat2", "Rating 2"],
@@ -62,6 +63,8 @@ def sample_file(weekly=False, history=False):
         rows = [row + [value] for row, value in zip(
             RATING_SAMPLE, ["Средний балл прошлых семестров", "", 83, 81], strict=True
         )]
+        for row, value in zip(rows, [ALIASES["other_r1"][0], 85, "", ""], strict=True):
+            row.append(value)
     else:
         rows = RATING_SAMPLE
     buffer = io.StringIO()
@@ -260,18 +263,28 @@ def rating_forecasts(frame, mapping, bundle, *, derived_history=None):
                 prior = _score(derived_history.at[number], "Средний балл прошлых семестров")
             else:
                 prior = None
-            pending.append((output, (r1, r2, prior)))
+            other = _cell(row, mapping, "other_r1")
+            other = (
+                _score(other, ALIASES["other_r1"][0])
+                if r2 is None and prior is None and _text(other)
+                else None
+            )
+            pending.append((output, (r1, r2, prior,other)))
         except ValueError as exc:
             output["Статус"] = str(exc)
         rows.append(output)
     forecasts = predict_batch(bundle, (inputs for _, inputs in pending))
-    for (output, (_, r2, prior)), result in zip(pending, forecasts, strict=True):
+    for (output, (_, r2, prior,_)), result in zip(pending, forecasts, strict=True):
         output.update({"Этап": "После РК1" if r2 is None else "После РК2",
                        "Итог": result["final_grade"], "Экзамен": result["exam_score"],
                        "Статус": STATUS[result["status"]]})
         if mapping.get("prior_average") or derived_history is not None:
             output["История учтена"] = "Да" if result["history_used"] else "Нет"
             output["Средний прошлых семестров"] = prior
+        if mapping.get("other_r1"):
+            output["Другие Р1 учтены"] = "Да" if result["context_used"] else "Нет"
+        if result["guidance"]:
+            output["Нижняя граница"],output["Верхняя граница"]=result["interval"] or (None,None)
     return pd.DataFrame(rows)
 
 

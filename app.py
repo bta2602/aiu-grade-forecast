@@ -8,6 +8,7 @@ import pandas as pd
 import streamlit as st
 
 from grade_forecast.model import DEFAULT_ARTIFACTS, load_bundle, predict
+from grade_forecast.planner_ui import context_comparison, other_input, planner, show_journal
 from grade_forecast.ui_theme import (
     ACCENT_DARK_PRIMARY,
     ACCENT_PRIMARY,
@@ -156,8 +157,8 @@ def forecast_page(bundle, report):
                     help="Обычное среднее итогов завершённых дисциплин за все предыдущие семестры по шкале 0–100. Текущий семестр пропусти.",
                 )
 
-    # The prediction code accepts only the inputs available at the selected date.
-    prediction = predict(bundle, r1, r2, **({"prior_average": history} if history is not None else {}))
+            other = other_input(bundle, r2, history)
+    prediction = predict(bundle,r1,r2,prior_average=history,other_r1=other)
     method = prediction["model"]
     stage_report = report["stages"][stage]
 
@@ -204,7 +205,10 @@ def forecast_page(bundle, report):
                 unsafe_allow_html=True,
             )
 
-        if prediction.get("history_used"):
+        if prediction["context_used"]:
+            mae_str = decimal(prediction["guidance"]["mae"], 2)
+            history_note = "С учётом других предметов"
+        elif prediction.get("history_used"):
             history_metrics = report["extensions"][stage]["history"]["test"]
             mae_str = decimal(history_metrics["candidate_mae"], 2)
             history_note = "Учтена история прошлых семестров"
@@ -246,6 +250,7 @@ def forecast_page(bundle, report):
                 "(ошибка в группе 0–49 велика), поэтому точечный прогноз может завышать результат."
             )
 
+    planner(r1,r2,prediction)
     details = prediction.get("explanation")
     if details:
         with st.expander("Как получился прогноз (разложение и формула)", expanded=False):
@@ -258,6 +263,7 @@ def forecast_page(bundle, report):
                 "r1": "Вклад Р1",
                 "r2": "Вклад Р2",
                 "prior_average": "Вклад среднего прошлых семестров",
+                "other_r1": "Вклад Р1 по другим предметам",
             }
             terms_rows = [["Базовый прогноз", decimal(float(details["base"]), 2)]]
             for name, value in details["contributions"].items():
@@ -372,7 +378,7 @@ def upload_page(bundle, weekly_available):
         fields = (
             ["course", "week", "lecture", "lab", "self_work", "mc1", "mc2"]
             if weekly
-            else ["course", "r1", "r2"]
+            else ["course", "r1", "r2","other_r1"]
         )
         if history:
             fields.append("prior_average")
@@ -413,6 +419,7 @@ def upload_page(bundle, weekly_available):
                 )
                 if derive:
                     derived = transcript_history(frame)
+            st.caption("Средний Р1 других предметов учитывается только без Р2 и истории. Границы рассчитаны по прошлым ошибкам, итог может выйти за их пределы.")
             ongoing = ongoing_courses(frame)
             if ongoing is not None and st.checkbox(
                 "Показать только текущие дисциплины",
@@ -456,8 +463,14 @@ def upload_page(bundle, weekly_available):
             hide_index=True,
             width="stretch",
             column_config={
-                "Итог": st.column_config.NumberColumn("Прогноз итога", format="%.1f"),
-                "Экзамен": st.column_config.NumberColumn("Прогноз экзамена", format="%.1f"),
+                "Итог": st.column_config.NumberColumn("Прогноз итога", format="%.2f"),
+                "Экзамен": st.column_config.NumberColumn("Прогноз экзамена", format="%.2f"),
+                "Статус": st.column_config.TextColumn(width=320),
+                **{
+                    name: st.column_config.NumberColumn(format="%.2f")
+                    for name in ("Нижняя граница", "Верхняя граница")
+                    if name in results
+                },
             },
         )
         st.download_button(
@@ -907,6 +920,7 @@ def weekly_prediction(report):
         unsafe_allow_html=True,
     )
 
+    show_journal(marks, week)
     if week == 3:
         formula_title = "Формула весов курса и стандартизации признаков"
         formula_desc = (
@@ -1173,6 +1187,7 @@ def main():
         forecast_page(bundle, report)
     elif section == "Точность модели":
         model_evaluation(report, dark_mode)
+        context_comparison(bundle)
     elif section == "Недельный журнал":
         weekly_evaluation(dark_mode)
 

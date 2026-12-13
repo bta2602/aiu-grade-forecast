@@ -49,6 +49,16 @@ def _call_forecast(payload: bytes):
 
 
 class ApiTests(unittest.TestCase):
+    def test_optional_context_and_bounds(self):
+        status, body = _call_forecast(b'{"r1":75,"other_r1":85}')
+        self.assertEqual(status, 200)
+        self.assertTrue(body["context_used"])
+        self.assertEqual(len(body["interval"]), 2)
+        self.assertFalse(body["review_flag"])
+        self.assertAlmostEqual(body["final_grade"], 78.35, places=2)
+        for payload in (b'{"r1":75,"other_r1":101}', b'{"r1":75,"stress":true}'):
+            self.assertEqual(_call_forecast(payload)[0], 422)
+
     def test_early_late_and_history_forecasts(self):
         status, body = _call_forecast(b'{"r1": 75}')
         self.assertEqual(status, 200)

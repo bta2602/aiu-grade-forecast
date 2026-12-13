@@ -14,7 +14,8 @@ from sklearn.linear_model import LinearRegression
 from sklearn.metrics import mean_absolute_error, r2_score, root_mean_squared_error
 
 from grade_forecast.history import previous_average
-from grade_forecast.model import DEFAULT_ARTIFACTS, FEATURES, ROOT, formula_grade, score_matrix
+from grade_forecast.model import DEFAULT_ARTIFACTS, FEATURES, ROOT, decode_bundle, formula_grade, score_matrix
+from grade_forecast.personalization import fit_guidance
 from grade_forecast.report_plot import save_test_plot
 
 PUBLIC = ROOT / "datasets" / "public_kz"
@@ -348,6 +349,17 @@ def export_model(model):
         return {"name": "catboost", "parameters": model["parameters"], "cbm": base64.b64encode(cbm.read_bytes()).decode("ascii")}
 
 
+def add_guidance(data, bundle, artifacts):
+    decoded = decode_bundle(json.dumps(bundle).encode())
+    stats = fit_guidance(data, decoded, export_model)
+    for key in ("stages", "history_stages"):
+        for stage, model in bundle.get(key, {}).items():
+            model["guidance"] = decoded[key][stage]["guidance"]
+    bundle["context_early"] = decoded["context_early"]
+    write_json(Path(artifacts) / "guidance.json", stats)
+    write_json(Path(artifacts) / "forecast.json", bundle)
+
+
 def train(data_dir=PUBLIC, artifacts=DEFAULT_ARTIFACTS, external_path=None):
     data, splits, audit = load_data(Path(data_dir))
     external = load_external(external_path)
@@ -387,7 +399,7 @@ def train(data_dir=PUBLIC, artifacts=DEFAULT_ARTIFACTS, external_path=None):
                 report["extensions"][stage]["history"]["test"] = comparison
         result = next(r for r in stage_report["models"] if r["name"] == stage_report["winner"])
         print(f"{stage}: {stage_report['winner']}, test MAE={result['test']['mae']:.3f}, final MAE={result['final_test']['mae']:.3f}", flush=True)
-    write_json(Path(artifacts) / "forecast.json", bundle)
+    add_guidance(data, bundle, artifacts)
     write_json(Path(artifacts) / "public_metrics.json", report)
     save_test_plot(report, Path(artifacts) / "test_mae.png")
     return report
