@@ -124,6 +124,63 @@ class GradebookTests(unittest.TestCase):
             next(e for e in app.number_input if e.label == "Средний балл прошлых семестров").set_value(80).run()
             self.assertFalse(app.exception)
             self.assertTrue(any("Учтён средний" in c.value for c in app.caption))
+        app.radio(key="section_nav").set_value("Недельный журнал").run()
+        app.radio(key="new_week").set_value(15).run()
+        self.assertFalse(app.exception)
+        app.radio(key="section_nav").set_value("Точность модели").run()
+        app.radio(key="test_stage").set_value("После РК2").run()
+        app.toggle(key="dark_theme").set_value(True).run()
+        self.assertFalse(app.exception)
+
+    def test_hidden_first_sheet_and_styled_empty_columns_in_xlsx(self):
+        book = Workbook()
+        book.active.title = "Скрытый"
+        book.active.sheet_state = "hidden"
+        book.active.append(["bad"])
+        visible = book.create_sheet("Оценки")
+        visible.append(["Дисциплина", "Р1", "Р2"])
+        visible.append(["Информатика", 82, 88])
+        # Simulate empty styled trailing column far past MAX_COLUMNS.
+        visible.cell(row=1, column=200, value=None)
+        buffer = io.BytesIO()
+        book.save(buffer)
+        book.close()
+        frame = read_grade_file("styled.xlsx", buffer.getvalue())
+        self.assertEqual(list(frame.columns), ["Дисциплина", "Р1", "Р2"])
+        output = rating_forecasts(frame, guess_columns(frame, ["course", "r1", "r2"]), self.bundle)
+        self.assertEqual(output.at[0, "Статус"], "Прогноз готов")
+
+    def test_multiline_quoted_csv_header_and_pass_fail_transcript(self):
+        csv_data = ('"Дисциплина\n(код)",Р1,Р2\n"Математика",80,85\n').encode("utf-8")
+        frame = read_grade_file("multiline.csv", csv_data)
+        self.assertEqual(len(frame), 1)
+        transcript = (
+            "course,semester,status,r1,final_grade\n"
+            "PE,1,completed,,зачёт\n"
+            "Algo,1,completed,75,85\n"
+            "DB,2,in_progress,78,\n"
+        ).encode("utf-8")
+        t_frame = read_grade_file("transcript.csv", transcript)
+        history = transcript_history(t_frame)
+        self.assertEqual(history.at[4], 85)
+
+    def test_weekly_forecasts_accepts_mc1_outside_week_7_and_rejects_conflict(self):
+        csv_data = (
+            "Дисциплина;Неделя;Лекции;Лабораторные;Самостоятельные;РК1\n"
+            "Java;6;85;80;90;78\n"
+        ).encode("utf-8")
+        frame = read_grade_file("weekly_mc.csv", csv_data)
+        mapping = guess_columns(frame, ["course", "week", "lecture", "lab", "self_work", "mc1", "mc2"])
+        result = weekly_forecasts(frame, mapping, self.weekly, 7)
+        self.assertEqual(result.at[0, "Статус"], "Прогноз готов")
+        conflict = (
+            "Дисциплина;Неделя;Лекции;Лабораторные;Самостоятельные;РК1\n"
+            "Java;6;85;80;90;78\n"
+            "Java;7;85;80;90;82\n"
+        ).encode("utf-8")
+        c_frame = read_grade_file("conflict.csv", conflict)
+        c_result = weekly_forecasts(c_frame, mapping, self.weekly, 7)
+        self.assertIn("Противоречивые", c_result.at[0, "Статус"])
 
 
 if __name__ == "__main__":

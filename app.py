@@ -235,6 +235,11 @@ def forecast_page(bundle, report):
             st.caption(
                 f"{MODEL_NAMES.get(method, method)} · Средняя ошибка итоговой оценки на открытом тесте — {mae_str} балла."
             )
+        if stage == "early" and r1 < 50:
+            st.warning(
+                "Рейтинг первого периода ниже 50. В обучающей выборке мало записей с низким итогом "
+                "(ошибка в группе 0–49 велика), поэтому точечный прогноз может завышать результат."
+            )
 
     details = prediction.get("explanation")
     if details:
@@ -268,9 +273,15 @@ def forecast_page(bundle, report):
             if stage == "late":
                 exam_val = prediction["exam_score"]
                 formula_val = prediction["formula_grade"]
-                st.markdown(
-                    "При допуске и успешной сдаче экзамена AIU рассчитывает итог по формуле академической политики:"
-                )
+                if prediction["status"] == "estimated":
+                    st.markdown(
+                        "При допуске и успешной сдаче экзамена AIU рассчитывает итог по формуле академической политики:"
+                    )
+                else:
+                    st.markdown(
+                        "Порог допуска или экзамена не выполнен, поэтому итог по формуле не выставляется. "
+                        "Условный расчёт при выполнении порогов дал бы:"
+                    )
                 st.latex(
                     rf"G_{{\text{{итог}}}} = 0.30 \cdot {latex_num(r1)} + 0.30 \cdot {latex_num(r2)} + 0.40 \cdot {latex_num(exam_val)} = {latex_num(formula_val)}"
                 )
@@ -347,7 +358,11 @@ def upload_page(bundle, weekly_available):
         sheet = None
         if name.lower().endswith(".xlsx"):
             sheets = excel_sheets(payload)
-            sheet = st.selectbox("Лист книги", sheets) if len(sheets) > 1 else sheets[0]
+            sheet = (
+                st.selectbox("Лист книги", sheets, key=f"sheet_{sha256(payload).hexdigest()[:16]}")
+                if len(sheets) > 1
+                else sheets[0]
+            )
         frame = read_grade_file(name, payload, sheet)
         fields = (
             ["course", "week", "lecture", "lab", "self_work", "mc1", "mc2"]
@@ -395,9 +410,9 @@ def upload_page(bundle, weekly_available):
                     derived = transcript_history(frame)
             status_column = guess_columns(frame, ["status"])["status"]
             if status_column:
-                ongoing = frame[status_column].astype(str).str.strip().str.casefold().isin(
-                    ["in_progress", "в процессе", "изучается"]
-                )
+                ongoing = frame[status_column].map(
+                    lambda s: "" if s is None else str(s).strip().casefold().replace("ё", "е")
+                ).isin(["in_progress", "в процессе", "изучается"])
                 if ongoing.any() and (~ongoing).any() and st.checkbox(
                     "Показать только текущие дисциплины",
                     value=True,
@@ -549,6 +564,16 @@ def model_evaluation(report, dark: bool):
         else "—"
     )
 
+    history_card_label = "С прошлым средним" if stage == "early" else "MAE итога с историей"
+    if history_info and stage == "late":
+        no_hist_final = decimal(winner_row["final_test"]["mae"], 2)
+        hist_exam = decimal(history_info["native_test"]["mae"], 2)
+        history_card_note = f"Без истории — {no_hist_final} · экзамен — {hist_exam}"
+    elif history_info:
+        history_card_note = f"На {history_info['rows']} записях с историей"
+    else:
+        history_card_note = "История семестров"
+
     st.markdown(
         kpi_grid_html(
             [
@@ -564,10 +589,10 @@ def model_evaluation(report, dark: bool):
                     "note": f"RMSE теста — {decimal(winner_row['test']['rmse'], 2)}",
                 },
                 {
-                    "label": "С прошлым средним",
+                    "label": history_card_label,
                     "value": history_mae,
                     "unit": "балла" if history_mae != "—" else "",
-                    "note": f"На {history_info['rows']} записях с историей" if history_info else "История семестров",
+                    "note": history_card_note,
                 },
                 {
                     "label": "Тестовая выборка",
@@ -870,16 +895,58 @@ def weekly_prediction(report):
         unsafe_allow_html=True,
     )
 
-    render_formula_card(
-        "Формула весов курса и стандартизации признаков",
-        f"Горизонт {week} нед.",
-        "Базовая оценка взвешивает доступные виды работ (0.20 · лекции + 0.50 · лабораторные + 0.30 · СРС), а модель Ridge дополнительно учитывает долю нулей/пропусков «н» и доступные РК.",
-        r"\hat{y}_{\text{base}} = \frac{\sum_{c \in C_{\text{avail}}} w_c \bar{m}_c}{\sum_{c \in C_{\text{avail}}} w_c}, \qquad \hat{y}_{\text{ridge}} = \operatorname{clip}\!\left(w^\top \frac{x - \mu}{\sigma} + b,\; 0,\; 100\right)",
-        variables=[
+    if week == 3:
+        formula_title = "Формула весов курса и стандартизации признаков"
+        formula_desc = (
+            "На 3-й неделе базовое правило взвешивает доступные виды работ "
+            "(0.20 · лекции + 0.50 · лабораторные + 0.30 · СРС), а модель Ridge учитывает "
+            "также долю нулей/пропусков «н»."
+        )
+        formula_tex = (
+            r"\hat{y}_{\text{base}} = \frac{\sum_{c \in C_{\text{avail}}} w_c \bar{m}_c}{\sum_{c \in C_{\text{avail}}} w_c}, "
+            r"\qquad \hat{y}_{\text{ridge}} = \operatorname{clip}\!\left(w^\top \frac{x - \mu}{\sigma} + b,\; 0,\; 100\right)"
+        )
+        formula_vars = [
             ("w_лек = 0.20", "лекции"),
             ("w_лаб = 0.50", "лабораторные"),
             ("w_СРС = 0.30", "самостоятельная"),
-        ],
+        ]
+    elif week == 7:
+        formula_title = "Модель 7-й недели: стандартизация и Ridge"
+        formula_desc = (
+            "На 7-й неделе базовым ориентиром служит первый рейтинг (Rat1), а модель Ridge "
+            "использует средние по видам работ, долю нулей/пропусков «н» и балл РК1."
+        )
+        formula_tex = (
+            r"\hat{y}_{\text{base}} = \text{Rat}_1, "
+            r"\qquad \hat{y}_{\text{ridge}} = \operatorname{clip}\!\left(w^\top \frac{x - \mu}{\sigma} + b,\; 0,\; 100\right)"
+        )
+        formula_vars = [
+            ("Rat₁", "первый рейтинг курса"),
+            ("РК₁", "балл первого рубежного контроля"),
+        ]
+    else:
+        baseline_mae = next(m["mae"] for m in horizon["models"] if m["model"] == "baseline")
+        formula_title = "Модель 15-й недели: стандартизация и Ridge"
+        formula_desc = (
+            f"На 15-й неделе базовое правило равно среднему двух рейтингов (MAE = {decimal(baseline_mae, 2)} на курсе Java), "
+            "а модель Ridge использует недельные средние, долю нулей/пропусков «н» и оба РК."
+        )
+        formula_tex = (
+            r"\hat{y}_{\text{base}} = \frac{\text{Rat}_1 + \text{Rat}_2}{2}, "
+            r"\qquad \hat{y}_{\text{ridge}} = \operatorname{clip}\!\left(w^\top \frac{x - \mu}{\sigma} + b,\; 0,\; 100\right)"
+        )
+        formula_vars = [
+            ("Rat₁, Rat₂", "первый и второй рейтинги"),
+            ("РК₁, РК₂", "баллы рубежных контролей"),
+        ]
+
+    render_formula_card(
+        formula_title,
+        f"Горизонт {week} нед.",
+        formula_desc,
+        formula_tex,
+        variables=formula_vars,
     )
 
 

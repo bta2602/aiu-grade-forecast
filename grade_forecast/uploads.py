@@ -34,8 +34,10 @@ ALIASES = {
     "final": ["final_grade", "Итог", "Итоговая оценка"],
 }
 STUDENT_KEYS = ("student", "student_id", "student_code", "student_name", "student number",
-                "student identifier", "learner_id", "Студент", "ID студента", "ИИН", "ФИО", "ФИО студента")
+                "student identifier", "learner_id", "user_id", "Студент", "ID студента",
+                "Код студента", "Личный номер", "Номер зачетки", "ИИН", "ФИО", "ФИО студента")
 COMPLETED = {"completed", "завершен", "завершена", "завершено"}
+PASS_GRADES = {"зачет", "зачёт", "pass", "passed", "credit", "credited"}
 STATUS = {
     "estimated": "Прогноз готов",
     "rating_below_50": "Средний рейтинг ниже 50",
@@ -122,11 +124,14 @@ def _table(rows):
     if len(set(map(_name, header))) != len(header):
         raise ValueError("Два столбца имеют одинаковые имена. Переименуй один из них.")
     records, numbers = [], []
+    max_scan = MAX_ROWS * 4 + 1
     for line, record in enumerate(rows, 2):
-        if line > MAX_ROWS + 1:
-            raise ValueError("Можно обработать до 5 000 строк за одну загрузку.")
+        if line > max_scan:
+            raise ValueError("Лист слишком длинный. Скопируй заполненную область на отдельный лист.")
         if not any(_text(value) for value in record):
             continue
+        if len(records) >= MAX_ROWS:
+            raise ValueError("Можно обработать до 5 000 строк за одну загрузку.")
         if any(_text(value) for value in record[len(header):]):
             raise ValueError(f"В строке {line} больше значений, чем названий столбцов.")
         values = list(record[:len(header)])
@@ -137,16 +142,30 @@ def _table(rows):
     return pd.DataFrame(records, columns=header, index=numbers, dtype=object)
 
 
+def _detect_delimiter(raw):
+    def header_width(delimiter):
+        try:
+            return len(next(csv.reader(io.StringIO(raw, newline=""), delimiter=delimiter), []))
+        except csv.Error:
+            return 0
+
+    return max((";", ",", "\t"), key=header_width)
+
+
 def read_grade_file(filename, payload, sheet=None):
     _size(payload)
     extension = Path(filename).suffix.lower()
     if extension == ".xlsx":
         book = _excel(payload)
         try:
-            page = book[sheet] if sheet else book.worksheets[0]
-            if (page.max_column or 0) > MAX_COLUMNS or (page.max_row or 0) > MAX_ROWS + 1:
-                raise ValueError("Лист превышает 5 000 строк или 150 столбцов. Скопируй заполненную область на отдельный лист.")
-            return _table(page.values)
+            if sheet:
+                page = book[sheet]
+            else:
+                page = next((s for s in book.worksheets if s.sheet_state == "visible"), None)
+                if page is None:
+                    raise ValueError("В книге нет видимых листов с данными.")
+            rows = page.iter_rows(max_row=MAX_ROWS * 4 + 2, max_col=MAX_COLUMNS + 1, values_only=True)
+            return _table(rows)
         finally:
             book.close()
     if extension != ".csv":
@@ -158,8 +177,7 @@ def read_grade_file(filename, payload, sheet=None):
             raw = payload.decode("cp1251")
         except UnicodeDecodeError as exc:
             raise ValueError("Сохрани CSV в кодировке UTF-8 или Windows-1251.") from exc
-    first = raw.splitlines()[0] if raw.splitlines() else ""
-    delimiter = max((";", ",", "\t"), key=lambda d: len(next(csv.reader([first], delimiter=d))))
+    delimiter = _detect_delimiter(raw)
     try:
         return _table(csv.reader(io.StringIO(raw, newline=""), delimiter=delimiter, strict=True))
     except csv.Error as exc:
@@ -206,7 +224,8 @@ def transcript_history(frame):
     completed = frame[columns["status"]].map(lambda s: _text(s).casefold().replace("ё", "е")).isin(COMPLETED)
     final = pd.Series(float("nan"), index=frame.index)
     for number, value in frame.loc[completed, columns["final"]].items():
-        if _text(value):
+        text = _text(value)
+        if text and text.casefold() not in PASS_GRADES:
             final.at[number] = _score(value, f"Итог в строке {number}")
     transcript = pd.DataFrame({"student": 1, "semester": term, "final": final})
     return previous_average(transcript)
@@ -278,9 +297,15 @@ def weekly_forecasts(frame, mapping, report, horizon):
                     if value not in ("", "н", "н.п.", "a/np"):
                         value = _score(value, f"Балл «{ALIASES[activity][0]}» за неделю {week}")
                     marks[activity][week - 1] = value
-                if week in (7, 15):
-                    field = "mc1" if week == 7 else "mc2"
-                    controls[field] = _score(_cell(row, mapping, field), ALIASES[field][0])
+                for field, cutoff in (("mc1", 7), ("mc2", 15)):
+                    if horizon < cutoff:
+                        continue
+                    cell_val = _text(_cell(row, mapping, field))
+                    if cell_val:
+                        parsed = _score(cell_val, ALIASES[field][0])
+                        if field in controls and not math.isclose(controls[field], parsed, abs_tol=1e-9):
+                            raise ValueError(f"Строка {number}. Противоречивые значения для {ALIASES[field][0]}.")
+                        controls[field] = parsed
             for field, week in (("mc1", 7), ("mc2", 15)):
                 if horizon >= week and field not in controls:
                     raise ValueError(f"Добавь строку за неделю {week} с баллом за {ALIASES[field][0]}.")

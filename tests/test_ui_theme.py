@@ -23,6 +23,8 @@ class UiThemeTests(unittest.TestCase):
         self.assertIn("#131726", dark_css)
         self.assertIn("#aaa8ff", dark_css)
         self.assertIn("InterVariable", light_css)
+        self.assertIn('[data-baseweb="popover"]', dark_css)
+        self.assertIn('[data-testid="stFileUploaderDropzone"] small', dark_css)
 
     def test_html_helpers_escape_content(self):
         heading = page_heading_html("<Eyebrow>", "Title & <Tag>", "Sub", badge="100%")

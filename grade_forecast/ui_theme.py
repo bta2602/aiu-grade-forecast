@@ -914,10 +914,45 @@ p, li, span, label, [data-testid="stMarkdownContainer"] {{
   border-radius: var(--radius-card) !important;
   background: var(--campus-paper) !important;
   padding: 1.3rem !important;
+  color: var(--campus-ink) !important;
+}}
+
+[data-testid="stFileUploaderDropzone"] small,
+[data-testid="stFileUploaderDropzone"] span {{
+  color: var(--campus-muted) !important;
 }}
 
 [data-testid="stFileUploaderDropzone"]:hover {{
   border-color: var(--campus-accent) !important;
+}}
+
+/* Dropdown Popovers & Checkboxes / Toggles */
+[data-baseweb="popover"],
+[data-baseweb="menu"],
+[role="listbox"] {{
+  background-color: var(--campus-paper) !important;
+  color: var(--campus-ink) !important;
+  border-color: var(--line) !important;
+}}
+
+[role="option"] {{
+  background-color: transparent !important;
+  color: var(--campus-ink) !important;
+}}
+
+[role="option"]:hover,
+[role="option"][aria-selected="true"] {{
+  background-color: var(--campus-hover) !important;
+  color: var(--campus-accent) !important;
+}}
+
+[data-testid="stCheckbox"] label,
+[data-testid="stToggle"] label {{
+  color: var(--campus-ink) !important;
+}}
+
+[data-testid="stAlert"] {{
+  border-radius: 16px !important;
 }}
 
 /* Expanders & Containers with border=True */

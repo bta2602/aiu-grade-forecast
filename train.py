@@ -329,9 +329,14 @@ def describe(data):
 def write_json(path, content):
     path.parent.mkdir(parents=True, exist_ok=True)
     with NamedTemporaryFile("w", dir=path.parent, delete=False, encoding="utf-8", suffix=".tmp") as tmp:
-        json.dump(content, tmp, indent=2, ensure_ascii=False, allow_nan=False)
-        tmp.write("\n")
-    os.replace(tmp.name, path)
+        temp_path = Path(tmp.name)
+    try:
+        with temp_path.open("w", encoding="utf-8") as output:
+            json.dump(content, output, indent=2, ensure_ascii=False, allow_nan=False)
+            output.write("\n")
+        os.replace(temp_path, path)
+    finally:
+        temp_path.unlink(missing_ok=True)
 
 
 def export_model(model):

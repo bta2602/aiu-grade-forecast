@@ -33,9 +33,22 @@ def error_metrics(actual, predicted):
     }
 
 
+def _clean_weekly_cell(value):
+    if isinstance(value, (bool, np.bool_)):
+        raise ValueError("Недельная оценка должна быть числом от 0 до 100.")
+    if isinstance(value, str):
+        text = value.strip().lower()
+        if text in ("н.п.", "a/np", ""):
+            return np.nan
+        if text == "н":
+            return 0.0
+        return text.replace(",", ".")
+    return value
+
+
 def weekly_scores(raw):
     """An absence earns zero. Unassessed weeks and blank entries have no score."""
-    cleaned = raw.mask(raw.isin(["н.п.", "a/np", ""])).mask(raw.eq("н"), 0)
+    cleaned = raw.map(_clean_weekly_cell)
     scores = cleaned.apply(pd.to_numeric, errors="raise")
     if ((scores < 0) | (scores > 100)).any().any():
         raise ValueError("Недельная оценка за пределами шкалы 0–100.")
@@ -120,7 +133,7 @@ def numeric_mark(value):
 
 def predict_weekly(report, week, marks, mc1=None, mc2=None):
     """Forecast an unseen student's FG using the model refit after OOF evaluation."""
-    if not isinstance(week, (int, np.integer)) or week not in (3, 7, 15):
+    if isinstance(week, (bool, np.bool_)) or not isinstance(week, (int, np.integer)) or week not in (3, 7, 15):
         raise ValueError("Выбери неделю 3, 7 или 15.")
     if (week < 7 and mc1 is not None) or (week < 15 and mc2 is not None):
         raise ValueError("Этот рубежный контроль ещё недоступен на выбранной неделе.")
@@ -141,12 +154,12 @@ def predict_weekly(report, week, marks, mc1=None, mc2=None):
                 score = 0.0 if value == "н" else numeric_mark(value)
                 observed += 1
             row[f"{activity}_week_{i:02}"] = score
-    if not observed:
-        return {"prediction": None, "observations": 0, "features": {}}
     if week >= 7:
         row["MC1"] = numeric_mark(mc1)
     if week >= 15:
         row["MC2"] = numeric_mark(mc2)
+    if not observed:
+        return {"prediction": None, "observations": 0, "features": {}}
     features, _, _ = mark_features(pd.DataFrame([row]), week)
     horizon = next(h for h in report["horizons"] if h["week"] == week)
     score = float(fitted_scores(horizon["predictor"], features)[0])
@@ -210,23 +223,29 @@ def engagement_by_course(weekly, week):
     """Measure posted grades and explicit absences using only weeks up to the cutoff."""
     dates = [f"week_{i:02}" for i in range(1, week + 1)]
     marks = weekly[dates]
+    normalized = marks.map(lambda value: value.strip().lower() if isinstance(value, str) else value)
     scores = weekly_scores(marks)
     attendance = pd.DataFrame({
         "course_id": weekly["course_id"],
-        "absences": marks.eq("н").sum(axis=1),
+        "absences": normalized.eq("н").sum(axis=1),
         "recorded": scores.count(axis=1),
-        "eligible": marks.ne("н.п.").sum(axis=1),
+        "eligible": (~normalized.isin(["н.п.", "a/np"])).sum(axis=1),
     })
     result = attendance.groupby("course_id")[["absences", "recorded", "eligible"]].sum()
     result["numeric_coverage"] = (result["recorded"] - result["absences"]) / result["eligible"].replace(0, np.nan)
     self_work = weekly["activity_code"].eq("SRSP")
-    means = scores.loc[self_work].mean(axis=1)
-    result["self_work_mean"] = pd.Series(means.to_numpy(), index=weekly.loc[self_work, "course_id"])
+    if self_work.any():
+        srsp = scores.loc[self_work].copy()
+        srsp["course_id"] = weekly.loc[self_work, "course_id"].to_numpy()
+        melted = srsp.melt(id_vars="course_id", value_name="score").dropna(subset=["score"])
+        result["self_work_mean"] = melted.groupby("course_id")["score"].mean()
+    else:
+        result["self_work_mean"] = np.nan
     return result
 
 
 def private_ablation(data, counts, stage):
-    """Forward tests on semesters 3 and 4 of one student; separate from transfer testing."""
+    """Forward tests on semesters 3+ of one student; separate from transfer testing."""
     ratings = ["r1"] if stage == "early" else ["r1", "r2"]
     objectives = {
         "ratings_only": ratings,
@@ -237,7 +256,8 @@ def private_ablation(data, counts, stage):
     results = {model: [] for model in objectives}
     actuals = []
     splits = []
-    for semester in (3, 4):
+    semesters = sorted(int(s) for s in observations["semester"].dropna().unique() if s >= 3)
+    for semester in semesters:
         train = observations.loc[observations["semester"] < semester]
         test = observations.loc[observations["semester"] == semester]
         if len(train) < 10 or test.empty:
