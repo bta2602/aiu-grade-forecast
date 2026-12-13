@@ -1,0 +1,86 @@
+{
+  "selection_data": "validation only",
+  "decision": "Retain released models pending independent prospective AIU validation. Existing test has already been inspected.",
+  "trials": [
+    {
+      "stage": "early",
+      "parameters": {
+        "depth": 3,
+        "iterations": 500,
+        "loss_function": "MAE"
+      },
+      "validation_mae": 3.918628255597662,
+      "reference_mae": 3.9178060531479506
+    },
+    {
+      "stage": "early",
+      "parameters": {
+        "depth": 4,
+        "iterations": 500,
+        "loss_function": "MAE"
+      },
+      "validation_mae": 3.9178094429244705,
+      "reference_mae": 3.9178060531479506
+    },
+    {
+      "stage": "early",
+      "parameters": {
+        "depth": 5,
+        "iterations": 500,
+        "loss_function": "MAE"
+      },
+      "validation_mae": 3.9155143522813445,
+      "reference_mae": 3.9178060531479506
+    },
+    {
+      "stage": "early",
+      "parameters": {
+        "depth": 4,
+        "iterations": 250,
+        "loss_function": "RMSE"
+      },
+      "validation_mae": 3.985886479967923,
+      "reference_mae": 3.9178060531479506
+    },
+    {
+      "stage": "late",
+      "parameters": {
+        "depth": 3,
+        "iterations": 500,
+        "loss_function": "MAE"
+      },
+      "validation_mae": 5.109276442694599,
+      "reference_mae": 5.096647292939999
+    },
+    {
+      "stage": "late",
+      "parameters": {
+        "depth": 4,
+        "iterations": 500,
+        "loss_function": "MAE"
+      },
+      "validation_mae": 5.101266862864726,
+      "reference_mae": 5.096647292939999
+    },
+    {
+      "stage": "late",
+      "parameters": {
+        "depth": 5,
+        "iterations": 500,
+        "loss_function": "MAE"
+      },
+      "validation_mae": 5.090823217034646,
+      "reference_mae": 5.096647292939999
+    },
+    {
+      "stage": "late",
+      "parameters": {
+        "depth": 4,
+        "iterations": 250,
+        "loss_function": "RMSE"
+      },
+      "validation_mae": 5.250107909183794,
+      "reference_mae": 5.096647292939999
+    }
+  ]
+}

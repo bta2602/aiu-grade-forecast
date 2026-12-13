@@ -19,25 +19,25 @@ MAX_BYTES = 5 * 1024 * 1024
 MAX_ROWS = 5000
 MAX_COLUMNS = 150
 ALIASES = {
-    "course": ["Дисциплина", "Предмет", "Курс", "course_name", "course", "course_id"],
+    "course": ["Пән", "Course", "Дисциплина", "Предмет", "Курс", "course_name", "course", "course_id"],
     "r1": ["Р1", "R1", "Рейтинг 1", "Рейтинг за первый период", "Rat1", "Rating 1"],
     "r2": ["Р2", "R2", "Рейтинг 2", "Рейтинг за второй период", "Rat2", "Rating 2"],
-    "prior_average": ["Средний балл прошлых семестров", "prior_average"],
-    "week": ["Неделя", "Week"],
-    "lecture": ["Лекции", "Лекция", "lecture"],
-    "lab": ["Лабораторные", "Лабораторная", "lab"],
-    "self_work": ["Самостоятельные", "Самостоятельная работа", "self_work", "СРС"],
+    "prior_average": ["Бұрынғы орташа балл", "Средний балл прошлых семестров", "prior_average"],
+    "week": ["Апта", "Неделя", "Week"],
+    "lecture": ["Дәріс", "Лекции", "Лекция", "lecture"],
+    "lab": ["Зертханалық", "Лабораторные", "Лабораторная", "lab"],
+    "self_work": ["Өзіндік жұмыс", "Самостоятельные", "Самостоятельная работа", "self_work", "СРС"],
     "mc1": ["РК1", "RK1", "MC1"],
     "mc2": ["РК2", "RK2", "MC2"],
     "semester": ["semester", "Семестр", "Номер семестра"],
-    "status": ["status", "Статус", "Статус дисциплины"],
-    "final": ["final_grade", "Итог", "Итоговая оценка"],
+    "status": ["Мәртебе", "status", "Статус", "Статус дисциплины"],
+    "final": ["Қорытынды", "final_grade", "Итог", "Итоговая оценка"],
 }
 STUDENT_KEYS = ("student", "student_id", "student_code", "student_name", "student number",
                 "student identifier", "learner_id", "user_id", "Студент", "ID студента",
                 "Код студента", "Личный номер", "Номер зачетки", "ИИН", "ФИО", "ФИО студента")
-COMPLETED = {"completed", "завершен", "завершена", "завершено"}
-PASS_GRADES = {"зачет", "зачёт", "pass", "passed", "credit", "credited"}
+COMPLETED = {"аяқталды", "аяқталған", "completed", "завершен", "завершена", "завершено"}
+PASS_GRADES = {"сынақ", "есептелді", "зачет", "зачёт", "pass", "passed", "credit", "credited"}
 STATUS = {
     "estimated": "Прогноз готов",
     "rating_below_50": "Средний рейтинг ниже 50",

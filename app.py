@@ -54,8 +54,12 @@ def latex_num(number, digits=2):
     return f"{number:.{digits}f}"
 
 
-def read_report(filename):
+@st.cache_data
+def _read_report(filename, modified):
     return json.loads((ARTIFACTS / filename).read_text(encoding="utf-8-sig"))
+
+def read_report(filename):
+    return _read_report(filename, (ARTIFACTS / filename).stat().st_mtime_ns)
 
 
 @st.cache_resource(show_spinner=False)
@@ -1111,6 +1115,11 @@ def main():
         initial_sidebar_state="expanded",
     )
 
+    language = st.sidebar.selectbox('Тіл / Язык / Language', ['ru', 'kk', 'en'], format_func=lambda x: {'ru': 'Русский', 'kk': 'Қазақша', 'en': 'English'}[x], key='language')
+    if language != 'ru':
+        from grade_forecast.localized_ui import main as localized_main
+        localized_main()
+        return
     bundle_file = ARTIFACTS / "forecast.json"
     weekly_available = (ARTIFACTS / "weekly.json").is_file()
     sections = (
