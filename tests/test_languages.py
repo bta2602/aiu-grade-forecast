@@ -13,36 +13,60 @@ from grade_forecast.uploads import guess_columns, results_csv
 
 class LanguageTests(unittest.TestCase):
     def test_localized_forecasts_and_uploads(self):
-        for language in ("kk", "en"):
+        for language, week, attendance in [
+            ("ru", "Неделя", "Посещаемость, %"),
+            ("kk", "Апта", "Қатысу, %"),
+            ("en", "Week", "Attendance, %"),
+        ]:
             with self.subTest(language=language):
                 app = AppTest.from_file(
                     str(Path(__file__).resolve().parents[1] / "app.py"), default_timeout=30
                 ).run()
                 app.selectbox(key="language").set_value(language).run()
+                app.button(key="nav_manual").click().run()
                 app.radio(key="intl_stage").set_value("late").run()
                 self.assertFalse(app.exception)
                 self.assertTrue(any("78.44" in m.value for m in app.metric))
-                for page in (1, 2, 3):
-                    app.radio(key="intl_nav").set_value(page).run()
+                app.button(key="nav_upload").click().run()
+                for scenario in ("01_early", "02_exam", "03_transcript"):
+                    app.selectbox(key="demo_scenario").set_value(scenario).run()
                     self.assertFalse(app.exception)
-                    if page == 1:
-                        app.checkbox(key="intl_demo").set_value(True).run()
-                        self.assertFalse(app.exception)
-                        self.assertEqual(len(app.dataframe[0].value), 3)
-                        app.radio(key="intl_upload_kind").set_value(True).run()
-                        self.assertFalse(app.exception)
-                        self.assertFalse(app.error)
-                        self.assertEqual(len(app.dataframe[0].value), 1)
-                        app.selectbox(key="intl_horizon").set_value(15).run()
-                        self.assertFalse(app.error)
-                        self.assertIn(
-                            "Болжам дайын" if language == "kk" else "Forecast ready",
-                            app.dataframe[0].value.iloc[0].tolist(),
-                        )
-                    if page == 3:
-                        app.radio(key="intl_eval_stage").set_value("late").run()
-                        self.assertFalse(app.exception)
-                        self.assertIn("Апта" if language == "kk" else "Week", app.dataframe[-1].value)
+                    self.assertFalse(app.error)
+                    self.assertEqual(len(app.dataframe[0].value), 4)
+                    self.assertIn(attendance, app.dataframe[0].value)
+                app.button(key="nav_weekly").click().run()
+                self.assertFalse(app.exception)
+                app.button(key="nav_quality").click().run()
+                app.radio(key="intl_eval_stage").set_value("late").run()
+                self.assertFalse(app.exception)
+                self.assertTrue(any(week in table.value for table in app.dataframe))
+
+    def test_language_switch_preserves_values(self):
+        app = AppTest.from_file(str(Path(__file__).resolve().parents[1] / "app.py"), default_timeout=30).run()
+        app.button(key="nav_manual").click().run()
+        app.radio(key="intl_stage").set_value("late").run()
+        app.number_input(key="intl_r1").set_value(63.0).run()
+        app.number_input(key="intl_r2").set_value(91.0).run()
+        for lang in ("kk", "en", "ru"):
+            app.selectbox(key="language").set_value(lang).run()
+            self.assertEqual(app.radio(key="intl_stage").value, "late")
+            self.assertEqual(app.number_input(key="intl_r1").value, 63)
+            self.assertEqual(app.number_input(key="intl_r2").value, 91)
+            self.assertFalse(app.exception)
+
+    def test_language_switch_preserves_demo_and_theme(self):
+        app = AppTest.from_file(str(Path(__file__).resolve().parents[1] / "app.py"), default_timeout=30).run()
+        app.selectbox(key="demo_scenario").set_value("03_transcript").run()
+        app.button(key="theme_icon").click().run()
+        app.button(key="fold_desktop").click().run()
+        expected = app.dataframe[0].value["Итог"].tolist()
+        for lang, grade in (("en", "Final"), ("kk", "Қорытынды"), ("ru", "Итог")):
+            app.selectbox(key="language").set_value(lang).run()
+            self.assertFalse(app.exception)
+            self.assertEqual(app.selectbox(key="demo_scenario").value, "03_transcript")
+            self.assertEqual(app.dataframe[0].value[grade].tolist(), expected)
+            self.assertTrue(app.session_state["dark_theme"])
+            self.assertEqual(app.session_state["rail"], "compact")
 
     def test_localized_export_keeps_course_codes_and_escapes_formulas(self):
         frame = pd.DataFrame({"Дисциплина": ["001", "1E3", "=1+1"], "Итог": [78.5, 80.0, 72.0]})

@@ -8,8 +8,8 @@ from streamlit.testing.v1 import AppTest
 
 from grade_forecast.model import load_bundle, predict, predict_batch
 from grade_forecast.personalization import other_ratings
-from grade_forecast.planner import simulate, study_actions, journal_summary
-from grade_forecast.uploads import read_grade_file, rating_forecasts, guess_columns
+from grade_forecast.planner import journal_summary, simulate, study_actions
+from grade_forecast.uploads import guess_columns, rating_forecasts, read_grade_file
 
 
 class PlanningTests(unittest.TestCase):
@@ -76,7 +76,7 @@ class PlanningTests(unittest.TestCase):
         self.assertIsNone(predict(self.bundle, 35, 40)["interval"])
 
     def test_scenario_thresholds_and_target_rounding(self):
-        self.assertEqual(simulate(75, 80, 75, 80), dict(status="estimated", final=76.5, required=83.75))
+        self.assertEqual(simulate(75, 80, 75, 80), {"status": "estimated", "final": 76.5, "required": 83.75})
         self.assertEqual(simulate(75, 80, 83.75, 80)["final"], 80)
         self.assertEqual(simulate(50, 50, 50, 50)["required"], 50)
         self.assertIsNone(simulate(50, 50, 100, 80)["required"])
@@ -102,6 +102,7 @@ class PlanningTests(unittest.TestCase):
     def test_past_exam_comparison(self):
         app = AppTest.from_file(str(Path(__file__).resolve().parents[1] / "app.py"), default_timeout=30).run()
         app.selectbox(key="language").set_value("kk").run()
+        app.button(key="nav_manual").click().run()
         app.radio(key="intl_stage").set_value("late").run()
         before = [m.value for m in app.metric]
         app.checkbox(key="plan_compare").set_value(True).run()
@@ -118,10 +119,8 @@ class PlanningTests(unittest.TestCase):
             app = AppTest.from_file(
                 str(Path(__file__).resolve().parents[1] / "app.py"), default_timeout=30
             ).run()
-            if lang == "ru":
-                app.radio(key="section_nav").set_value("Ручной ввод").run()
-            else:
-                app.selectbox(key="language").set_value(lang).run()
+            app.selectbox(key="language").set_value(lang).run()
+            app.button(key="nav_manual").click().run()
             app.number_input(key="other_r1").set_value(85.0).run()
             before = [m.value for m in app.metric]
             self.assertTrue(before)

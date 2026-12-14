@@ -9,34 +9,6 @@ def t(ru, kk, en):
     return {"ru": ru, "kk": kk, "en": en}[st.session_state.get("language", "ru")]
 
 
-def context_comparison(bundle):
-    if "context_early" not in bundle:
-        return
-    st.subheader(t("Что дают другие предметы", "Басқа пәндердің ықпалы", "Using other course ratings"))
-    models = [bundle["stages"]["early"], bundle["context_early"]]
-    if "early" in bundle.get("history_stages", {}):
-        models.append(bundle["history_stages"]["early"])
-    labels = [
-        "Р1" if st.session_state.get("language") != "en" else "R1",
-        t("Р1 и другие предметы", "Р1 және басқа пәндер", "R1 and other courses"),
-        t("Р1 и история", "Р1 және оқу тарихы", "R1 and prior grades"),
-    ]
-    if "combined_early" in bundle:
-        models.append(bundle["combined_early"])
-        labels.append(t("Р1, история и другие", "Р1, тарих және өзге Р1", "Both inputs"))
-    for col, model, label in zip(st.columns(len(models)), models, labels):
-        stats = model["guidance"]
-        col.metric(label, f"MAE {stats['mae']:.2f}")
-        col.caption(f"±5   ·   {stats['within5']} / {stats['test_n']}")
-    st.caption(
-        t(
-            "Ранний прогноз на уже изученном тесте. Дат публикации нет. Учитывай только известные на этот момент рейтинги других предметов.",
-            "Бұрын қаралған тесттегі ерте болжам. Бағалардың жарияланған уақыты белгісіз. Сол сәтте белгілі болған басқа пәндердің рейтингтерін ғана енгізіңіз.",
-            "Early forecasts on a previously inspected test set. Posting dates are unavailable. Include only ratings known at forecast time.",
-        )
-    )
-
-
 def other_input(bundle, r2, prior):
     if r2 is not None or ("combined_early" if prior is not None else "context_early") not in bundle:
         return None

@@ -1,5 +1,6 @@
 """Regression tests for user-provided gradebooks and the two upload workflows."""
 
+import csv
 import io
 import json
 import unittest
@@ -17,18 +18,54 @@ from grade_forecast.model import (
     score_matrix,
 )
 from grade_forecast.uploads import (
+    ALIASES,
     excel_sheets,
     guess_columns,
     ongoing_courses,
     rating_forecasts,
     read_grade_file,
     results_csv,
-    sample_file,
     single_transcript_columns,
     transcript_history,
     weekly_forecasts,
 )
 from grade_forecast.validation import predict_weekly
+
+RATING_SAMPLE = [
+    ["Дисциплина", "Р1", "Р2"],
+    ["Базы данных", 78, ""],
+    ["Математический анализ", 85, 90],
+    ["Физика", 64, 75],
+]
+
+
+def sample_file(weekly=False, history=False):
+    if weekly:
+        rows = [["Дисциплина", "Неделя", "Лекции", "Лабораторные", "Самостоятельные", "РК1", "РК2"]]
+        for i in range(1, 16):
+            rows.append(
+                [
+                    "Основы Java",
+                    i,
+                    {2: "н", 3: "н.п."}.get(i, 78 + i % 6),
+                    72 + i,
+                    75 + i % 5,
+                    82 if i == 7 else "",
+                    86 if i == 15 else "",
+                ]
+            )
+    elif history:
+        rows = [
+            row + [value]
+            for row, value in zip(RATING_SAMPLE, ["Средний балл прошлых семестров", "", 83, 81], strict=True)
+        ]
+        for row, value in zip(rows, [ALIASES["other_r1"][0], 85, "", ""], strict=True):
+            row.append(value)
+    else:
+        rows = RATING_SAMPLE
+    buffer = io.StringIO()
+    csv.writer(buffer, delimiter=";").writerows(rows)
+    return buffer.getvalue().encode("utf-8-sig")
 
 
 class GradebookTests(unittest.TestCase):
@@ -38,8 +75,9 @@ class GradebookTests(unittest.TestCase):
         cls.weekly = json.loads((DEFAULT_ARTIFACTS / "weekly.json").read_text(encoding="utf-8-sig"))
 
     def test_cp1251_csv_stages_and_invalid_rows(self):
-        data = ("Предмет;Р1;Р2;Экзамен\nАлгебра;78,5;;0\n\nФизика;90;95;1\n"
-                "Химия;74;н.п.;50\nМеханика;0;0;99\n").encode("cp1251")
+        data = (
+            "Предмет;Р1;Р2;Экзамен\nАлгебра;78,5;;0\n\nФизика;90;95;1\nХимия;74;н.п.;50\nМеханика;0;0;99\n"
+        ).encode("cp1251")
         frame = read_grade_file("grades.csv", data)
         output = rating_forecasts(frame, guess_columns(frame, ["course", "r1", "r2"]), self.bundle)
         self.assertEqual(output["Строка"].tolist(), [2, 4, 5, 6])
@@ -57,8 +95,14 @@ class GradebookTests(unittest.TestCase):
             rating_forecasts(frame, mapping, self.bundle)
 
     def test_batch_matches_manual_in_original_order_and_scores_once_per_model(self):
-        records = [(0, 0, None), (72, None, 77), (100, None, None),
-                   (52, 48, 0), (75, 80, 95), (75, 80, None)] * 2
+        records = [
+            (0, 0, None),
+            (72, None, 77),
+            (100, None, None),
+            (52, 48, 0),
+            (75, 80, 95),
+            (75, 80, None),
+        ] * 2
         with patch("grade_forecast.model.score_matrix", wraps=score_matrix) as score:
             batch = predict_batch(self.bundle, records)
             self.assertLessEqual(score.call_count, 4)
@@ -77,8 +121,7 @@ class GradebookTests(unittest.TestCase):
         self.assertEqual(result.at[1, "Статус"], "Прогноз готов")
 
     def test_history_respects_student_and_academic_year_in_kazakh(self):
-        data = ("Семестр;Мәртебе;Қорытынды;ЖСН;Оқу жылы\n"
-                "1;аяқталды;77;001;2025\n1;оқылуда;;002;2026")
+        data = "Семестр;Мәртебе;Қорытынды;ЖСН;Оқу жылы\n1;аяқталды;77;001;2025\n1;оқылуда;;002;2026"
         frame = read_grade_file("grades.csv", data.encode())
         self.assertIsNone(single_transcript_columns(frame))
         frame.at[3, "ЖСН"] = "001"
@@ -114,8 +157,13 @@ class GradebookTests(unittest.TestCase):
         self.assertAlmostEqual(output.at[0, "Итог"], predict(self.bundle, 77.5)["final_grade"])
 
     def test_file_errors(self):
-        for name, payload in [("marks.xlsx", b"broken"), ("marks.csv", b"r1;r1\n4;8"),
-                              ("marks.csv", b""), ("marks.csv", b"r1\n"), ("marks.xls", b"old")]:
+        for name, payload in [
+            ("marks.xlsx", b"broken"),
+            ("marks.csv", b"r1;r1\n4;8"),
+            ("marks.csv", b""),
+            ("marks.csv", b"r1\n"),
+            ("marks.xls", b"old"),
+        ]:
             with self.subTest(name=name, payload=payload), self.assertRaises(ValueError):
                 read_grade_file(name, payload)
 
@@ -141,13 +189,17 @@ class GradebookTests(unittest.TestCase):
         result = rating_forecasts(frame, mapping, self.bundle)
         self.assertEqual(result.at[0, "История учтена"], "Нет")
         self.assertEqual(result.at[1, "История учтена"], "Да")
-        self.assertAlmostEqual(result.at[1, "Итог"], predict(self.bundle, 85, 90, prior_average=83)["final_grade"])
+        self.assertAlmostEqual(
+            result.at[1, "Итог"], predict(self.bundle, 85, 90, prior_average=83)["final_grade"]
+        )
 
     def test_transcript_uses_only_completed_prior_terms_and_all_their_known_finals(self):
-        data = ("course,semester,status,r1,final_grade,prior_average\n"
-                "Future,3,completed,90,100,\nFirst,1,completed,,60,\n"
-                "Second,1,completed,80,80,\nNever sat,1,in_progress,40,0,\n"
-                "Current,2,in_progress,75,95,\nSame term,2,completed,71,71,65\n")
+        data = (
+            "course,semester,status,r1,final_grade,prior_average\n"
+            "Future,3,completed,90,100,\nFirst,1,completed,,60,\n"
+            "Second,1,completed,80,80,\nNever sat,1,in_progress,40,0,\n"
+            "Current,2,in_progress,75,95,\nSame term,2,completed,71,71,65\n"
+        )
         frame = read_grade_file("transcript.csv", data.encode())
         history = transcript_history(frame)
         self.assertTrue(history.loc[[3, 4, 5]].isna().all())
@@ -166,25 +218,23 @@ class GradebookTests(unittest.TestCase):
 
     def test_streamlit_switches_between_samples_and_manual(self):
         app = AppTest.from_file(str(Path(__file__).resolve().parents[1] / "app.py"), default_timeout=20).run()
-        app.toggle(key="demo_False").set_value(True).run()
-        self.assertEqual(len(app.dataframe[0].value), 3)
-        app.radio(key="upload_mode").set_value("Недельные оценки").run()
-        app.toggle(key="demo_True").set_value(True).run()
-        app.radio(key="upload_horizon").set_value(15).run()
-        self.assertEqual(app.dataframe[0].value.at[0, "Статус"], "Прогноз готов")
-        app.radio(key="section_nav").set_value("Ручной ввод").run()
+        app.selectbox(key="demo_scenario").set_value("01_early").run()
+        self.assertEqual(len(app.dataframe[0].value), 4)
+        app.radio(key="intl_upload_kind").set_value(True).run()
+        self.assertFalse(any(s.key == "demo_scenario" for s in app.selectbox))
+        app.button(key="nav_manual").click().run()
         self.assertFalse(app.exception)
-        self.assertTrue(app.number_input)
-        if self.bundle.get("history_stages"):
-            next(e for e in app.number_input if e.label == "Средний балл прошлых семестров").set_value(80).run()
-            self.assertFalse(app.exception)
-            self.assertTrue(any("Учтён средний" in c.value for c in app.caption))
-        app.radio(key="section_nav").set_value("Недельный журнал").run()
-        app.radio(key="new_week").set_value(15).run()
+        app.number_input(key="intl_prior").set_value(80.0).run()
+        self.assertTrue(any("Учтён средний" in c.value for c in app.caption))
+        app.button(key="nav_weekly").click().run()
+        app.radio(key="intl_week").set_value(15).run()
         self.assertFalse(app.exception)
-        app.radio(key="section_nav").set_value("Точность модели").run()
-        app.radio(key="test_stage").set_value("После РК2").run()
-        app.toggle(key="dark_theme").set_value(True).run()
+        app.button(key="nav_quality").click().run()
+        app.radio(key="intl_eval_stage").set_value("late").run()
+        app.button(key="theme_icon").click().run()
+        self.assertTrue(app.session_state["dark_theme"])
+        app.button(key="fold_desktop").click().run()
+        self.assertEqual(app.session_state["rail"], "compact")
         self.assertFalse(app.exception)
 
     def test_hidden_first_sheet_and_styled_empty_columns_in_xlsx(self):
@@ -206,7 +256,7 @@ class GradebookTests(unittest.TestCase):
         self.assertEqual(output.at[0, "Статус"], "Прогноз готов")
 
     def test_multiline_quoted_csv_header_and_pass_fail_transcript(self):
-        csv_data = ('"Дисциплина\n(код)",Р1,Р2\n"Математика",80,85\n').encode("utf-8")
+        csv_data = ('"Дисциплина\n(код)",Р1,Р2\n"Математика",80,85\n').encode()
         frame = read_grade_file("multiline.csv", csv_data)
         self.assertEqual(len(frame), 1)
         transcript = (
@@ -214,16 +264,15 @@ class GradebookTests(unittest.TestCase):
             "PE,1,completed,,зачёт\n"
             "Algo,1,completed,75,85\n"
             "DB,2,in_progress,78,\n"
-        ).encode("utf-8")
+        ).encode()
         t_frame = read_grade_file("transcript.csv", transcript)
         history = transcript_history(t_frame)
         self.assertEqual(history.at[4], 85)
 
     def test_weekly_forecasts_accepts_mc1_outside_week_7_and_rejects_conflict(self):
         csv_data = (
-            "Дисциплина;Неделя;Лекции;Лабораторные;Самостоятельные;РК1\n"
-            "Java;6;85;80;90;78\n"
-        ).encode("utf-8")
+            "Дисциплина;Неделя;Лекции;Лабораторные;Самостоятельные;РК1\nJava;6;85;80;90;78\n"
+        ).encode()
         frame = read_grade_file("weekly_mc.csv", csv_data)
         mapping = guess_columns(frame, ["course", "week", "lecture", "lab", "self_work", "mc1", "mc2"])
         result = weekly_forecasts(frame, mapping, self.weekly, 7)
@@ -232,7 +281,7 @@ class GradebookTests(unittest.TestCase):
             "Дисциплина;Неделя;Лекции;Лабораторные;Самостоятельные;РК1\n"
             "Java;6;85;80;90;78\n"
             "Java;7;85;80;90;82\n"
-        ).encode("utf-8")
+        ).encode()
         c_frame = read_grade_file("conflict.csv", conflict)
         c_result = weekly_forecasts(c_frame, mapping, self.weekly, 7)
         self.assertIn("Противоречивые", c_result.at[0, "Статус"])

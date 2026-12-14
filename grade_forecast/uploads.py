@@ -10,6 +10,8 @@ from zipfile import BadZipFile, ZipFile
 
 import pandas as pd
 
+from grade_forecast.engagement import FACTOR_LABELS, summary
+from grade_forecast.examples import FACTORS
 from grade_forecast.history import previous_average
 from grade_forecast.model import predict_batch
 from grade_forecast.validation import COMPONENT_WEIGHTS, numeric_mark, predict_weekly
@@ -18,6 +20,7 @@ MAX_BYTES = 5 * 1024 * 1024
 MAX_ROWS = 5000
 MAX_COLUMNS = 150
 ALIASES = {
+    **{k: [*labels, k] for k, labels in FACTOR_LABELS.items()},
     "other_r1": ["Средний Р1 других предметов", "Басқа пәндердің орташа Р1 балы", "other_r1", "Other courses R1 mean"],
     "course": ["Дисциплина", "Пән", "Предмет", "Курс", "course_name", "course", "course_id"],
     "r1": ["Р1", "R1", "Рейтинг 1", "Рейтинг за первый период", "Rat1", "Rating 1"],
@@ -45,31 +48,6 @@ STATUS = {
     "rating_below_50": "Средний рейтинг ниже 50",
     "exam_below_50": "Прогноз экзамена ниже 50",
 }
-RATING_SAMPLE = [
-    ["Дисциплина", "Р1", "Р2"],
-    ["Базы данных", 78, ""],
-    ["Математический анализ", 85, 90],
-    ["Физика", 64, 75],
-]
-
-
-def sample_file(weekly=False, history=False):
-    if weekly:
-        rows = [["Дисциплина", "Неделя", "Лекции", "Лабораторные", "Самостоятельные", "РК1", "РК2"]]
-        for i in range(1, 16):
-            rows.append(["Основы Java", i, {2: "н", 3: "н.п."}.get(i, 78 + i % 6),
-                         72 + i, 75 + i % 5, 82 if i == 7 else "", 86 if i == 15 else ""])
-    elif history:
-        rows = [row + [value] for row, value in zip(
-            RATING_SAMPLE, ["Средний балл прошлых семестров", "", 83, 81], strict=True
-        )]
-        for row, value in zip(rows, [ALIASES["other_r1"][0], 85, "", ""], strict=True):
-            row.append(value)
-    else:
-        rows = RATING_SAMPLE
-    buffer = io.StringIO()
-    csv.writer(buffer, delimiter=";").writerows(rows)
-    return buffer.getvalue().encode("utf-8-sig")
 
 
 def _text(value):
@@ -274,9 +252,14 @@ def rating_forecasts(frame, mapping, bundle, *, derived_history=None):
     rows = []
     pending = []
     fields = ("course", "r1", "r2", "prior_average", "other_r1")
-    for number, course, first, second, previous, other in _records(frame, mapping, fields):
+    has_factors = any(mapping.get(k) for k in FACTORS)
+    for number, course, first, second, previous, other, *extra in _records(
+        frame, mapping, fields + FACTORS if has_factors else fields
+    ):
         course = _text(course)
         output = {"Строка": number, "Дисциплина": course, "Этап": None, "Итог": None, "Экзамен": None}
+        if has_factors:
+            output["_study"] = summary(dict(zip(FACTORS, extra, strict=True)))
         try:
             r1 = _score(first, "Р1")
             r2 = _score(second, "Р2") if _text(second) else None
@@ -307,6 +290,8 @@ def rating_forecasts(frame, mapping, bundle, *, derived_history=None):
         if mapping.get("other_r1"):
             output["Другие Р1 учтены"] = "Да" if result["context_used"] else "Нет"
         if result["guidance"]:
+            g = result["guidance"]
+            output["Точность ±5, %"] = round(100 * g["within5"] / g["test_n"], 1)
             output["Нижняя граница"], output["Верхняя граница"] = result["interval"] or (None, None)
     return pd.DataFrame(rows)
 
@@ -373,7 +358,7 @@ def weekly_forecasts(frame, mapping, report, horizon):
 
 def results_csv(results, *, course_column="Дисциплина", decimal=","):
     # An uploaded name may resemble a spreadsheet formula when the export is opened.
-    safe = results.copy()
+    safe = results.drop(columns=["_study"], errors="ignore")
     safe[course_column] = safe[course_column].map(
         lambda name: "'" + name if name.lstrip().startswith(("=", "+", "-", "@")) else name
     )

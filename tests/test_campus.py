@@ -8,14 +8,16 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from grade_forecast.campus import DEMO, EXAMPLES, example
+from grade_forecast.campus import EXAMPLES, example
+from grade_forecast.engagement import summary
+from grade_forecast.examples import FACTORS
 from grade_forecast.model import DEFAULT_ARTIFACTS, load_bundle
 from grade_forecast.uploads import (
     guess_columns,
+    ongoing_courses,
     rating_forecasts,
     read_grade_file,
     transcript_history,
-    weekly_forecasts,
 )
 from grade_forecast.validation import (
     COMPONENT_WEIGHTS,
@@ -26,6 +28,8 @@ from grade_forecast.validation import (
     predict_weekly,
 )
 from scripts.build_demos import build
+
+DEMO = DATA / "demo"
 
 
 class CampusTests(unittest.TestCase):
@@ -82,26 +86,54 @@ class CampusTests(unittest.TestCase):
                 )
 
     def test_demo_uploads(self):
-        for key, size, ready in zip(EXAMPLES, [6, 6, 18, 4, 8, 5000], [6, 6, 18, 4, 4, 4796], strict=True):
-            data = read_grade_file(key + ".csv", example(key))
-            if key == "04_weekly":
-                fields = ["course", "week", *COMPONENT_WEIGHTS, "mc1", "mc2"]
-                for week in (3, 7, 15):
-                    out = weekly_forecasts(data, guess_columns(data, fields), self.weekly, week)
-                    self.assertEqual(out["Итог"].count(), 4)
-            else:
+        self.assertEqual(list(EXAMPLES), ["01_early", "02_exam", "03_transcript"])
+        self.assertEqual(set(EXAMPLES), {p.stem for p in DEMO.glob("*.csv")})
+        for key in EXAMPLES:
+            builtin = example(key)
+            defense = (DEMO / (key + ".csv")).read_bytes()
+            self.assertNotEqual(builtin, defense)
+            courses = set()
+            for payload, count, mean in [(builtin, 4, 74.5), (defense, 6, 81.5)]:
+                data = read_grade_file(key + ".csv", payload)
+                self.assertTrue(courses.isdisjoint(data["course"]))
+                courses.update(data["course"])
+                self.assertEqual("r2" in data, key == "02_exam")
+                self.assertTrue(data[list(FACTORS)].notna().all().all())
                 fields = ["course", "r1", "r2", "prior_average", "other_r1"]
-                hist = transcript_history(data) if key == "03_transcript" else None
-                out = rating_forecasts(data, guess_columns(data, fields), self.model, derived_history=hist)
-                if hist is not None:
-                    self.assertTrue(out["История учтена"].tail(6).eq("Да").all())
-                    self.assertTrue(out["Другие Р1 учтены"].tail(6).eq("Да").all())
-                    self.assertTrue(np.allclose(out["Средний прошлых семестров"].tail(6), 81.5))
-                if key == "05_checks":
-                    self.assertEqual(out["Дисциплина"].iloc[:2].tolist(), ["001", "1E3"])
-            self.assertEqual(len(out), size)
-            if ready is not None:
-                self.assertEqual(out["Итог"].count(), ready, key)
+                history = None
+                if key == "03_transcript":
+                    history = transcript_history(data)
+                    data = data.loc[ongoing_courses(data)]
+                out = rating_forecasts(
+                    data, guess_columns(data, [*fields, *FACTORS]), self.model, derived_history=history
+                )
+                plain = rating_forecasts(
+                    data, guess_columns(data, fields), self.model, derived_history=history
+                )
+                self.assertTrue(np.allclose(plain["Итог"], out["Итог"]))
+                self.assertEqual(len(out), count)
+                self.assertEqual(out["Итог"].count(), count)
+                self.assertTrue(all(d["attendance"] is not None for d in out["_study"]))
+                if history is not None:
+                    self.assertTrue(out["История учтена"].eq("Да").all())
+                    self.assertTrue(np.allclose(out["Средний прошлых семестров"], mean))
+                hits = {"01_early": 1488, "02_exam": 1834, "03_transcript": 1557}[key]
+                self.assertTrue(out["Точность ±5, %"].eq(round(100 * hits / 2212, 1)).all())
+
+    def test_study_factors(self):
+        result = summary({"classes_held": 8, "absences": 2, "tasks_due": 5, "tasks_done": 4, "stress": 1})
+        self.assertEqual(result["attendance"], 75)
+        self.assertEqual(result["pending"], 1)
+        self.assertEqual(result["tips"], ("pending", "missed", "stress"))
+        self.assertEqual(summary({}), {})
+        self.assertIsNone(summary({"classes_held": 0})["attendance"])
+        for inputs in [
+            {"stress": 2},
+            {"classes_held": 2, "absences": 3},
+            {"tasks_due": 1, "tasks_done": 2},
+            {"study_hours": "nan"},
+        ]:
+            self.assertEqual(summary(inputs)["tips"], ("invalid",))
 
     def test_transcript_excludes_future_terms_and_current_answers(self):
         columns = ["course_id", "semester", "r1", "r2", "exam_score", "final_grade"]

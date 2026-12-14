@@ -1,6 +1,5 @@
-"""Kazakh and English interface using the shared, language-independent predictors."""
+"""Shared Russian, Kazakh and English interface using the shared, language-independent predictors."""
 
-import io
 import json
 import re
 from hashlib import sha256
@@ -9,17 +8,18 @@ from pathlib import Path
 import pandas as pd
 import streamlit as st
 
+from grade_forecast.campus import offer_context, parsed_upload, preview, upload_choices
+from grade_forecast.engagement import FACTOR_LABELS, TIPS
+from grade_forecast.examples import FACTORS
 from grade_forecast.model import predict
-from grade_forecast.campus import parsed_upload, upload_choices, preview, offer_context
-from grade_forecast.planner_ui import context_comparison, other_input, planner, show_journal
-from grade_forecast.ui_theme import page_heading_html
+from grade_forecast.planner_ui import other_input, planner, show_journal, t
+from grade_forecast.ui_theme import band_bars_html, kpi_grid_html
 from grade_forecast.uploads import (
     ALIASES,
     guess_columns,
     ongoing_courses,
     rating_forecasts,
     results_csv,
-    sample_file,
     single_transcript_columns,
     transcript_history,
     weekly_forecasts,
@@ -43,6 +43,7 @@ def read(name):
 
 
 LABELS = {
+    "Точность ±5, %": ("Дәлдік ±5, %", "Accuracy ±5, %"),
     "Средний Р1 других предметов": ("Басқа пәндердің орташа Р1 балы", "Other courses R1 mean"),
     "Другие Р1 учтены": ("Басқа Р1 ескерілді", "Other R1 used"),
     "Нижняя граница": ("Төменгі шек", "Lower bound"),
@@ -160,6 +161,8 @@ ERRORS = {
 
 
 def diagnostic(message):
+    if st.session_state.get("language", "ru") == "ru":
+        return message
     if message in LABELS:
         return translated(message)
     if message in ERRORS:
@@ -206,6 +209,15 @@ def translated_error_score():
 
 
 def translated(value):
+    if st.session_state.get("language", "ru") == "ru":
+        return {
+            "catboost": "CatBoost",
+            "ridge": "Ridge",
+            "baseline": "Базовое правило",
+            "linear": "Линейная регрессия",
+            "early": "После РК1",
+            "late": "После РК2",
+        }.get(value, value)
     if isinstance(value, str):
         if value in LABELS:
             return tr(*LABELS[value])
@@ -219,7 +231,7 @@ def display_table(data):
     for c in result:
         if c in ("Этап", "Статус", "История учтена", "Другие Р1 учтены"):
             result[c] = result[c].map(diagnostic if c == "Статус" else translated)
-    return result.rename(columns={k: tr(*v) for k, v in LABELS.items()})
+    return result.rename(columns={k: translated(k) for k in LABELS})
 
 
 def error(exc):
@@ -231,368 +243,611 @@ def stage_selector(label, key):
     return st.radio(label, list(stages), format_func=stages.get, key=key, horizontal=True)
 
 
+def pct(x):
+    return f"{x:.1f}".replace(".", t(",", ",", ".")) + "%"
+
+
+def accuracy(g):
+    return pct(100 * g["within5"] / g["test_n"])
+
+
+def accuracy_note():
+    st.caption(
+        t(
+            "Точность ±5 показывает, как часто модель ошибалась в итоговой оценке максимум на 5 баллов. Процент рассчитан на проверочных данных и не даёт гарантии для отдельного прогноза.",
+            "±5 дәлдігі — нақты қорытындыдан бес балдан артық ауытқымаған тест болжамдарының үлесі. Бұл жеке бағаның ықтималдығы емес.",
+            "Accuracy ±5 is the share of test predictions within five points of the actual final grade. It is a model metric, not an individual probability.",
+        )
+    )
+
+
+def cards(items):
+    st.markdown(
+        kpi_grid_html([{"label": k, "value": str(v), "note": n} for k, v, n in items]), unsafe_allow_html=True
+    )
+
+
+def quality_label():
+    return t("Точность ±5", "Дәлдік ±5", "Accuracy ±5")
+
+
 def manual(model):
-    left, right = st.columns([1, 1.05], gap="medium")
+    left, right = st.columns([1, 1.08], gap="medium")
     with left, st.container(border=True, key="campus_inputs"):
-        stage = stage_selector(tr("Болжам кезеңі", "Forecast stage"), "intl_stage")
+        stage = stage_selector(t("Этап прогноза", "Болжам кезеңі", "Forecast stage"), "intl_stage")
         st.caption(
-            tr(
-                "Platonus журналындағы кезең рейтингтерін енгізіңіз. РК жұмысының жеке бағасын кезең рейтингімен шатастырмаңыз.",
-                "Enter period ratings from Platonus. A checkpoint test score and a period rating are different fields.",
+            t(
+                "Укажите рейтинг за весь период, не балл отдельной работы.",
+                "Жеке бақылау бағасының орнына кезең рейтингін енгізіңіз.",
+                "Use the period rating, not the score of one assignment.",
             )
         )
         r1 = st.number_input(
-            tr("Бірінші кезең рейтингі (Р1)", "First period rating (R1)"), 0.0, 100.0, 75.0, key="intl_r1"
+            t("Первый рейтинг (Р1)", "Бірінші кезең рейтингі (Р1)", "First period rating (R1)"),
+            0.0,
+            100.0,
+            75.0,
+            step=0.5,
+            key="intl_r1",
         )
         r2 = (
             st.number_input(
-                tr("Екінші кезең рейтингі (Р2)", "Second period rating (R2)"),
+                t("Второй рейтинг (Р2)", "Екінші кезең рейтингі (Р2)", "Second period rating (R2)"),
                 0.0,
                 100.0,
                 80.0,
+                step=0.5,
                 key="intl_r2",
             )
             if stage == "late"
             else None
         )
-        use = st.checkbox(
-            tr("Бұрынғы семестрлердің орташа балын қосу", "Use prior-semester average"), key="intl_history"
-        )
-        prior = (
-            st.number_input(
-                tr("Бұрынғы орташа балл (0–100)", "Prior average (0–100)"),
-                0.0,
-                100.0,
-                80.0,
-                key="intl_prior",
-            )
-            if use
-            else None
-        )
-        st.caption(
-            tr(
-                "Тек бұрын аяқталған пәндердің арифметикалық ортасы. Әр пәннің салмағы бірдей, ағымдағы семестр кірмейді.",
-                "Arithmetic mean of completed courses in earlier semesters. Each course has equal weight. Exclude the current semester.",
-            )
+        prior = st.number_input(
+            t(
+                "Средний балл прошлых семестров",
+                "Бұрынғы семестрлердің орташа балы",
+                "Prior-semester average",
+            ),
+            0.0,
+            100.0,
+            None,
+            step=0.5,
+            key="intl_prior",
+            placeholder=t("Необязательно", "Міндетті емес", "Optional"),
+            help=t(
+                "Средний итог завершённых предметов до текущего семестра.",
+                "Ағымдағы семестрге дейін аяқталған пәндердің орташа балы.",
+                "Mean final grade of completed courses before this term.",
+            ),
         )
         other = other_input(model, r2, prior)
     p = predict(model, r1, r2, prior_average=prior, other_r1=other)
     with right:
-        if p["final_grade"] is not None:
-            with st.container(key="intl_score"):
+        with st.container(key="intl_score"):
+            if p["final_grade"] is not None:
                 st.metric(
-                    tr("Қорытынды баға болжамы", "Predicted final grade"), f"{p['final_grade']:.2f} / 100"
+                    t("Прогноз итоговой оценки", "Қорытынды баға болжамы", "Predicted final grade"),
+                    f"{p['final_grade']:.2f} / 100",
                 )
-                if p["guidance"]:
-                    mae = p["guidance"]["mae"]
-                    st.caption(
-                        tr(
-                            f"Тесттегі орташа қате · {mae:.2f} балл",
-                            f"Mean absolute test error · {mae:.2f} points",
-                        )
+            else:
+                st.metric(t("Итог", "Қорытынды", "Final"), "—")
+                st.write(
+                    translated(
+                        "Средний рейтинг ниже 50"
+                        if p["status"] == "rating_below_50"
+                        else "Прогноз экзамена ниже 50"
                     )
-        else:
-            st.warning(
-                translated(
-                    {
-                        "rating_below_50": "Средний рейтинг ниже 50",
-                        "exam_below_50": "Прогноз экзамена ниже 50",
-                    }[p["status"]]
+                )
+            if r2 is not None:
+                st.caption(
+                    t("Прогноз экзамена", "Емтихан болжамы", "Predicted exam")
+                    + f" · {p['exam_score']:.2f} / 100"
+                )
+            else:
+                st.caption(
+                    t(
+                        "После первого рубежного контроля",
+                        "Бірінші межелік бақылаудан кейін",
+                        "After the first checkpoint",
+                    )
+                )
+        g = p["guidance"]
+        if g:
+            cards(
+                [
+                    (quality_label(), accuracy(g), f"{g['within5']} / {g['test_n']}"),
+                    (
+                        "MAE",
+                        f"{g['mae']:.2f}",
+                        t("Средняя ошибка, баллы", "Орташа қате, балл", "Mean error in points"),
+                    ),
+                ]
+            )
+            accuracy_note()
+        if p["history_used"]:
+            st.caption(
+                t(
+                    "Учтён средний балл прошлых семестров.",
+                    "Бұрынғы орташа балл ескерілді.",
+                    "Prior average included.",
                 )
             )
-        if r2 is not None:
-            st.metric(tr("Емтихан болжамы", "Predicted exam"), f"{p['exam_score']:.2f} / 100")
-            st.latex(r"\hat G=0.30R_1+0.30R_2+0.40\hat E")
+    if r1 < 50:
         st.warning(
-            tr(
-                "Нақты бағасы 50-ден төмен жеті жазбада қате жоғары болды. Емтиханға жіберу мен ресми бағаны университет анықтайды.",
-                "Errors were high on the seven grades below 50. Only the university determines eligibility and official grades.",
+            t(
+                "При низком рейтинге возможна существенная переоценка результата.",
+                "Төмен рейтинг кезінде болжам тым жоғары болуы мүмкін.",
+                "Low ratings can lead to large overestimates.",
             )
         )
     planner(r1, r2, p)
-    with st.expander(tr("Болжам түсіндірмесі", "Prediction explanation")):
+    with st.expander(t("Разложение прогноза и формула", "Болжам түсіндірмесі", "Prediction explanation")):
         e = p["explanation"]
         names = {
-            "r1": "R1",
-            "r2": "R2",
-            "prior_average": tr("Бұрынғы орташа балл", "Prior average"),
+            "r1": translated("Р1"),
+            "r2": translated("Р2"),
+            "prior_average": translated("Средний балл прошлых семестров"),
             "other_r1": translated("Средний Р1 других предметов"),
         }
         st.caption(
-            tr(
-                "Үлестер шектеуге дейінгі болжамға қосылады. Екінші кезеңде емтихан түсіндіріледі.",
-                "Contributions sum to the raw prediction before clipping. The second stage explains the exam.",
+            t(
+                "Сумма вкладов SHAP и базового значения даёт прогноз до ограничения шкалы. На втором этапе объясняется экзамен.",
+                "SHAP үлестері мен базалық мәннің қосындысы шектеуге дейінгі болжамға тең. Екінші кезеңде емтихан түсіндіріледі.",
+                "SHAP contributions plus the base value give the raw forecast. In stage two this explains the exam.",
             )
         )
         st.table(
             pd.DataFrame(
-                [(tr("Базалық мән", "Base value"), e["base"])]
+                [(t("Базовое значение", "Бастапқы мән", "Base value"), e["base"])]
                 + [(names[k], v) for k, v in e["contributions"].items()],
-                columns=[tr("Құраушы", "Term"), tr("Балл", "Points")],
-            )
+                columns=[t("Вклад", "Құраушы", "Term"), t("Баллы", "Балл", "Points")],
+            ).round(4)
         )
         st.latex(r"f(x)=\phi_0+\sum_j\phi_j(x)")
+        if r2 is not None:
+            st.latex(r"\hat G=0.30R_1+0.30R_2+0.40\hat E")
+            st.write(
+                f"0.30 × {r1:g} + 0.30 × {r2:g} + 0.40 × {p['exam_score']:.4f} ≈ {p['formula_grade']:.2f}"
+            )
 
 
-def localized_template(weekly):
-    template = sample_file(weekly=weekly, history=not weekly)
-    sample = pd.read_csv(io.BytesIO(template), sep=";", dtype=str, keep_default_na=False)
-    sample = sample.rename(columns=translated)
-    sample.iloc[:, 0] = [
-        tr("Мысал пән", "Example course") + (" " + str(i + 1) if not weekly else "")
-        for i in range(len(sample))
-    ]
-    return sample.to_csv(index=False, sep=";").encode("utf-8-sig")
+def template(weekly):
+    fields = (
+        ["course", "week", "lecture", "lab", "self_work", "mc1", "mc2"]
+        if weekly
+        else [
+            "course",
+            "r1",
+            "r2",
+            "semester",
+            "status",
+            "final_grade",
+            "prior_average",
+            "other_r1",
+            *FACTORS,
+        ]
+    )
+    return (";".join(fields) + "\n").encode("utf-8-sig")
+
+
+def study_details(result):
+    details = result.pop("_study")
+    if not any(details):
+        return False
+    result[t("Посещаемость, %", "Қатысу, %", "Attendance, %")] = details.map(lambda d: d.get("attendance"))
+    result[t("Долги", "Қалған жұмыс", "Pending tasks")] = details.map(lambda d: d.get("pending"))
+    result[t("Часы подготовки", "Дайындық сағаты", "Study hours")] = details.map(
+        lambda d: d.get("study_hours")
+    )
+    result[t("Рекомендации", "Ұсыныстар", "Suggestions")] = details.map(
+        lambda d: " · ".join(t(*TIPS[k]) for k in d.get("tips", ()))
+    )
+    attendance = result[t("Посещаемость, %", "Қатысу, %", "Attendance, %")].dropna()
+    pending = result[t("Долги", "Қалған жұмыс", "Pending tasks")].dropna()
+    cards(
+        [
+            (t("Дисциплины", "Пәндер", "Courses"), len(result), t("В таблице", "Кестеде", "In table")),
+            (
+                t("Средняя посещаемость", "Орташа қатысу", "Mean attendance"),
+                pct(attendance.mean()) if len(attendance) else "—",
+                t("По предметам", "Пәндер бойынша", "Across courses"),
+            ),
+            (
+                t("Несданные задания", "Қалған тапсырмалар", "Pending tasks"),
+                int(pending.sum()) if len(pending) else "—",
+                t("Всего", "Барлығы", "Total"),
+            ),
+        ]
+    )
+    st.caption(
+        t(
+            "Пропуски, задания, время и самочувствие используются для рекомендаций. Оценка рассчитывается по рейтингам и доступной истории.",
+            "Қатысу, тапсырмалар, уақыт пен көңіл күй ұсыныстарға әсер етеді. Болжам рейтингтер мен оқу тарихына сүйенеді.",
+            "Attendance, tasks, study time and well-being guide suggestions. Ratings and available academic history determine the forecast.",
+        )
+    )
+    return True
 
 
 def uploads(model):
-    weekly = st.radio(
-        tr("Дерек түрі", "Data type"),
-        [False, True],
-        format_func={
-            True: tr("Апталық бағалар", "Weekly marks"),
-            False: tr("Кезең рейтингтері", "Period ratings"),
-        }.get,
-        horizontal=True,
-        key="intl_upload_kind",
-    )
-    horizon = (
-        st.selectbox(tr("Болжам аптасы", "Forecast week"), [3, 7, 15], key="intl_horizon") if weekly else 15
-    )
-    st.caption(
-        tr(
-            "CSV немесе XLSX, 5 МБ дейін. Апталық кестеде бір пәннің бір аптасына бір жол. «н» — нөл, «н.п.» және бос ұяшық есепке алынбайды.",
-            "CSV or XLSX, up to 5 MB. Weekly tables use one row per course per week. «н» means zero. «н.п.» and blank cells are omitted.",
+    with st.container(border=True, key="campus_mode"):
+        kinds = {
+            False: t("Рейтинги периодов", "Кезең рейтингтері", "Period ratings"),
+            True: t("Недельные оценки", "Апталық бағалар", "Weekly marks"),
+        }
+        weekly = st.radio(
+            t("Тип данных", "Дерек түрі", "Data type"),
+            [False, True],
+            format_func=kinds.get,
+            horizontal=True,
+            key="intl_upload_kind",
         )
-    )
-    if weekly:
-        st.caption(
-            tr(
-                "Әр пән бойынша бір студенттің ғана бағаларын жүктеңіз.",
-                "Include marks for one student per course.",
+        if weekly:
+            horizon = st.radio(
+                t("Неделя прогноза", "Болжам аптасы", "Forecast week"),
+                [3, 7, 15],
+                horizontal=True,
+                key="intl_horizon",
             )
-        )
-    template = localized_template(weekly)
-    file, demo, template = upload_choices(weekly, template, localized=True)
-    if file is None and not demo:
+            st.caption(
+                t(
+                    "Одна строка на неделю и предмет. «н» даёт ноль за пропуск, «н.п.» и пустые ячейки пропускаются.",
+                    "Бір пәннің бір аптасына бір жол. «н» — нөл, «н.п.» және бос ұяшық есепке алынбайды.",
+                    "Use one row per course and week. «н» scores zero. «н.п.» and blank cells are skipped.",
+                )
+            )
+        else:
+            st.caption(
+                t(
+                    "Для раннего прогноза достаточно Р1. Добавьте Р2 для прогноза экзамена. История берётся только из предыдущих семестров.",
+                    "Ерте болжам үшін Р1 жеткілікті. Емтихан болжамына Р2 қосыңыз. Тарихқа тек өткен семестрлер кірді.",
+                    "R1 is enough for an early forecast. Add R2 for an exam estimate. History uses strictly earlier terms.",
+                )
+            )
+    name, payload, scenario = upload_choices(weekly, template(weekly))
+    if payload is None:
         return
     try:
-        name, payload = (file.name, file.getvalue()) if file else ("example.csv", template)
         identifier = sha256(payload).hexdigest()[:16]
         frame, sheet = parsed_upload(
             name,
             payload,
-            lambda sheets: st.selectbox(tr("Парақ", "Sheet"), sheets, key=f"intl_sheet_{identifier}"),
+            lambda sheets: st.selectbox(t("Лист книги", "Парақ", "Sheet"), sheets, key=f"sheet_{identifier}"),
         )
         fields = (
             ["course", "week", "lecture", "lab", "self_work", "mc1", "mc2"]
             if weekly
             else ["course", "r1", "r2", "prior_average", "other_r1"]
         )
-        labels = {field: translated(ALIASES[field][0]) for field in fields}
         guessed = guess_columns(frame, fields)
         mapping = {}
+        required = ["course", "week"] if weekly else ["r1"]
         with st.expander(
-            tr("Бағандарды сәйкестендіру", "Map columns"),
-            expanded=not all(v for k, v in guessed.items() if k != "other_r1"),
+            t("Соответствие столбцов", "Бағандарды сәйкестендіру", "Map columns"),
+            expanded=not all(guessed[k] for k in required),
         ):
             options = [None, *frame.columns]
-            skip = tr("Өткізу", "Skip")
+            skip = t("Пропустить", "Өткізу", "Skip")
             columns = st.columns(3)
             for i, field in enumerate(fields):
                 mapping[field] = columns[i % 3].selectbox(
-                    labels[field],
+                    translated(ALIASES[field][0]),
                     options,
                     index=options.index(guessed[field]),
-                    format_func=lambda v: skip if v is None else v,
-                    key=f"intl_map_{weekly}_{field}_{identifier}_{sheet}",
+                    format_func=lambda v: v or skip,
+                    key=f"map_{weekly}_{field}_{identifier}_{sheet}",
                 )
-        assigned = [x for x in mapping.values() if x is not None]
+            if not weekly:
+                mapping.update(guess_columns(frame, FACTORS))
+                st.caption(
+                    t(
+                        "Поля плана определяются по заголовкам. Для стресса, усталости и трудностей с началом укажите 1 или 0.",
+                        "Жоспар өрістері атаулары бойынша танылды. Қобалжу, шаршау және бастау қиындығы үшін 1 немесе 0 енгізіңіз.",
+                        "Planning columns are detected by header. Use 1 or 0 for stress, fatigue and difficulty starting.",
+                    )
+                )
+                st.write(
+                    " · ".join(f"{col} — {t(*FACTOR_LABELS[k])}" for k in FACTORS if (col := mapping[k]))
+                )
+        assigned = [v for v in mapping.values() if v is not None]
         if len(set(assigned)) != len(assigned):
             raise ValueError("Каждому назначению нужен отдельный столбец.")
         history = None
-        if (
-            not weekly
-            and single_transcript_columns(frame)
-            and st.checkbox(
-                tr(
-                    "Бір студенттің кестесінен бұрынғы орташа балын есептеу",
-                    "Derive history from this single-student transcript",
+        if not weekly and single_transcript_columns(frame):
+            if st.checkbox(
+                t(
+                    "Учесть историю этого студента",
+                    "Осы студенттің оқу тарихын ескеру",
+                    "Use this student's history",
                 ),
-                key=f"intl_history_{identifier}_{sheet}",
-            )
-        ):
-            history = transcript_history(frame)
-        if not weekly:
+                value=scenario == "03_transcript" or name.endswith("03_transcript.csv"),
+                key=f"history_{identifier}_{sheet}",
+            ):
+                history = transcript_history(frame)
             frame, mapping = offer_context(frame, mapping, f"{identifier}_{sheet}")
-        ongoing = None if weekly else ongoing_courses(frame)
-        if ongoing is not None and st.checkbox(
-            tr("Тек ағымдағы пәндерді көрсету", "Show only current courses"),
-            value=True,
-            key=f"intl_current_{identifier}_{sheet}",
-        ):
-            frame = frame.loc[ongoing]
+            ongoing = ongoing_courses(frame)
+            if ongoing is not None and st.checkbox(
+                t("Только текущие дисциплины", "Тек ағымдағы пәндер", "Current courses only"),
+                value=True,
+                key=f"current_{identifier}_{sheet}",
+            ):
+                frame = frame.loc[ongoing]
         result = (
             weekly_forecasts(frame, mapping, read("weekly.json"), horizon)
             if weekly
             else rating_forecasts(frame, mapping, model, derived_history=history)
         )
-        preview(result)
-        shown = display_table(result)
-        if not weekly:
+        has_plan = "_study" in result and study_details(result)
+        if not has_plan:
+            ready = result["Итог"].dropna()
+            cards(
+                [
+                    (t("Дисциплины", "Пәндер", "Courses"), len(result), ""),
+                    (t("Прогноз готов", "Болжам дайын", "Forecast ready"), len(ready), ""),
+                    (
+                        t("Средний итог", "Орташа балл", "Mean grade"),
+                        f"{ready.mean():.2f}" if len(ready) else "—",
+                        "",
+                    ),
+                ]
+            )
+        if weekly:
+            h = next(row for row in read("weekly.json")["horizons"] if row["week"] == horizon)
+            result.loc[result["Итог"].notna(), "Точность ±5, %"] = round(weekly_pct(h, "predicted"), 1)
             st.caption(
-                tr(
-                    "Басқа пәндердің Р1 орташа балы Р2 шыққанға дейін оқу тарихымен бірге де ескерілді. Шектер бұрынғы қателерге негізделген, нақты баға одан тыс болуы мүмкін.",
-                    "Other courses’ R1 mean can be used with prior grades before R2. Bounds use past errors. Actual grades may fall outside them.",
+                t(
+                    "Перекрёстная проверка на 33 студентах",
+                    "33 студент бойынша айқас тексеріс",
+                    "Cross-validation on 33 students",
                 )
             )
+        preview(result)
+        accuracy_note()
+        first = [
+            "Дисциплина",
+            "Итог",
+            "Экзамен",
+            "Точность ±5, %",
+            t("Посещаемость, %", "Қатысу, %", "Attendance, %"),
+            t("Долги", "Қалған жұмыс", "Pending tasks"),
+            "Статус",
+        ]
+        ordered = [k for k in first if k in result] + [k for k in result if k not in first]
+        shown = display_table(result[ordered])
         columns = {
             translated(field): st.column_config.NumberColumn(format="%.2f")
             for field in ("Итог", "Экзамен", "Нижняя граница", "Верхняя граница")
             if translated(field) in shown
         }
-        columns[translated("Статус")] = st.column_config.TextColumn(width=320)
-        st.dataframe(shown, hide_index=True, width="stretch", column_config=columns)
-        csv = results_csv(shown, course_column=translated("Дисциплина"), decimal=tr(",", "."))
+        columns[translated("Статус")] = st.column_config.TextColumn(width=215)
+        visible = (
+            shown.drop(columns=[translated("Экзамен")])
+            if "Экзамен" in result and result["Экзамен"].isna().all()
+            else shown
+        )
+        st.dataframe(visible, hide_index=True, width="stretch", column_config=columns)
+        if has_plan:
+            with st.expander(t("План по предметам", "Пәндер бойынша жоспар", "Study plan by course")):
+                advice = t("Рекомендации", "Ұсыныстар", "Suggestions")
+                subject = translated("Дисциплина")
+                if len(shown) <= 12:
+                    for name, message in shown[[subject, advice]].itertuples(index=False, name=None):
+                        st.text(f"{name or '—'}  ·  {message or '—'}")
+                else:
+                    st.dataframe(shown[[subject, advice]], hide_index=True, width="stretch")
         st.download_button(
-            tr("Нәтижені жүктеу", "Download results"),
-            csv,
+            t("Скачать результаты CSV", "Нәтижені жүктеу", "Download results"),
+            results_csv(shown, course_column=translated("Дисциплина"), decimal=t(",", ",", ".")),
             "forecasts.csv",
             "text/csv",
             on_click="ignore",
+            icon=":material/download:",
         )
     except (ValueError, KeyError) as exc:
         error(exc)
 
 
+def weekly_pct(h, field):
+    rows = h["predictions"]
+    return 100 * sum(abs(x[field] - x["actual"]) <= 5 for x in rows) / len(rows)
+
+
 def weekly_page():
-    week = st.radio(tr("Апта", "Week"), [3, 7, 15], key="intl_week", horizontal=True)
-    columns = {
-        k: tr(*v)
-        for k, v in {
-            "lecture": ("Дәріс", "Lecture"),
-            "lab": ("Зертханалық", "Laboratory"),
-            "self_work": ("Өзіндік жұмыс", "Independent work"),
-        }.items()
-    }
+    week = st.radio(t("Неделя", "Апта", "Week"), [3, 7, 15], key="intl_week", horizontal=True)
+    data = read("weekly.json")
+    horizon = next(h for h in data["horizons"] if h["week"] == week)
+    stats = next(x for x in horizon["models"] if x["model"] == "ridge")
+    cards(
+        [
+            (
+                quality_label(),
+                pct(weekly_pct(horizon, "predicted")),
+                t("Перекрёстная проверка", "Айқас тексеріс", "Cross-validation"),
+            ),
+            ("MAE", f"{stats['mae']:.2f}", "Ridge"),
+            ("RMSE", f"{stats['rmse']:.2f}", "Ridge"),
+        ]
+    )
     st.caption(
-        tr(
-            "0–100 балын, «н» немесе «н.п.» енгізіңіз. Бос ұяшық әлі белгісіз бағаны білдіреді.",
-            "Enter a score from 0 to 100, «н» or «н.п.». Leave unknown marks blank.",
+        t(
+            "Проверка на 33 студентах курса Java. Процент показывает долю прогнозов с ошибкой не более пяти баллов.",
+            "Java курсындағы 33 студенттің бағалары тексерілді. Пайыз қатесі бес балдан аспаған болжамдар үлесін көрсетеді.",
+            "Checked on 33 Java students. The percentage is the share of predictions within five points.",
         )
     )
-    frame = pd.DataFrame({v: [""] * week for v in columns.values()}, index=range(1, week + 1))
-    edited = st.data_editor(frame, key=f"intl_editor_{week}", width="stretch")
-    mc1 = st.number_input(translated("РК1"), 0.0, 100.0, 75.0) if week >= 7 else None
-    mc2 = st.number_input(translated("РК2"), 0.0, 100.0, 80.0) if week >= 15 else None
-    try:
-        p = predict_weekly(
-            read("weekly.json"), week, {k: edited[v].tolist() for k, v in columns.items()}, mc1, mc2
+    fields = ("lecture", "lab", "self_work")
+    st.caption(
+        t(
+            "Вводите оценки от 0 до 100. «н» даёт ноль, «н.п.» и пустое поле исключаются.",
+            "0–100 балын енгізіңіз. «н» нөлге тең, «н.п.» мен бос ұяшық есепке алынбайды.",
+            "Enter 0–100. «н» counts as zero. «н.п.» and blank cells are ignored.",
         )
+    )
+    frame = pd.DataFrame({k: [""] * week for k in fields}, index=range(1, week + 1))
+    edited = st.data_editor(
+        frame,
+        key=f"editor_{week}",
+        width="stretch",
+        column_config={k: st.column_config.TextColumn(translated(ALIASES[k][0])) for k in fields},
+    )
+    mc1 = st.number_input(translated("РК1"), 0.0, 100.0, 75.0, key="mc1") if week >= 7 else None
+    mc2 = st.number_input(translated("РК2"), 0.0, 100.0, 80.0, key="mc2") if week >= 15 else None
+    try:
+        marks = edited.to_dict("list")
+        p = predict_weekly(data, week, marks, mc1, mc2)
         if p["prediction"] is None:
-            st.info(tr("Кемінде бір баға енгізіңіз.", "Enter at least one mark."))
+            st.info(
+                t("Введите хотя бы одну оценку.", "Кемінде бір баға енгізіңіз.", "Enter at least one mark.")
+            )
         else:
-            st.metric(tr("Қорытынды болжам", "Predicted final"), f"{p['prediction']:.2f}")
-            show_journal({k: edited[v].tolist() for k, v in columns.items()}, week)
+            st.metric(t("Итоговый прогноз", "Қорытынды болжам", "Predicted final"), f"{p['prediction']:.2f}")
+            show_journal(marks, week)
+            with st.expander(t("Признаки модели", "Модель белгілері", "Model inputs")):
+                names = {k: translated(ALIASES[k][0]) for k in (*fields, "mc1", "mc2")}
+                names["zero_share"] = t("Доля нулей", "Нөлдер үлесі", "Zero share")
+                st.table(pd.DataFrame({names[k]: [v] for k, v in p["features"].items()}))
     except ValueError as exc:
         error(exc)
-    st.caption(
-        tr(
-            "Тәжірибе бір Java курсының 33 студентімен шектелген. 15-аптада қарапайым ереже Ridge моделінен дәлірек болды.",
-            "Evidence is limited to 33 students on one Java course. At week 15 the baseline outperformed Ridge.",
-        )
-    )
 
 
 def evaluation(model):
     data = read("public_metrics.json")
-    stage = stage_selector(tr("Кезең", "Stage"), "intl_eval_stage")
+    stage = stage_selector(t("Этап проверки", "Кезең", "Stage"), "intl_eval_stage")
     info = data["stages"][stage]
+    variants = [(t("Только рейтинги", "Тек рейтингтер", "Ratings only"), model["stages"][stage])]
+    if stage in model.get("history_stages", {}):
+        variants.append((t("С историей", "Оқу тарихымен", "With history"), model["history_stages"][stage]))
+    if stage == "early":
+        for name, label in (
+            ("context_early", t("Другие Р1", "Өзге Р1", "Other R1")),
+            ("combined_early", t("История и другие Р1", "Тарих және өзге Р1", "History + other R1")),
+        ):
+            if name in model:
+                variants.append((label, model[name]))
+    items = []
+    for label, m in variants:
+        g = m.get("guidance")
+        if g:
+            items.append((label, accuracy(g), f"±5 · {g['within5']} / {g['test_n']}  ·  MAE {g['mae']:.2f}"))
+    st.subheader(quality_label())
+    if items:
+        cards(items)
+    accuracy_note()
     st.caption(
-        tr(
-            "Модель валидациялық MAE бойынша таңдалды. Тестте 364 студенттің 2 212 жазбасы пайдаланылды.",
-            "Selection used validation MAE. The test contains 2,212 records from 364 students.",
+        t(
+            "Для сравнения взяты все 2 212 записей 364 студентов до применения порогов допуска. Время публикации других Р1 неизвестно.",
+            "Салыстыруға шектер қолданылғанға дейінгі 364 студенттің 2 212 жазбасы алынды. Өзге Р1 жарияланған уақыт белгісіз.",
+            "All 2,212 records from 364 students were scored before eligibility filters. Other R1 posting times were unavailable.",
         )
     )
+    st.subheader(t("Сравнение методов", "Әдістерді салыстыру", "Method comparison"))
+    metrics = {
+        "mae": "MAE",
+        "rmse": "RMSE",
+        "bias": t("Смещение", "Ығысу", "Bias"),
+        "count": t("Количество", "Саны", "Count"),
+        "model": t("Модель", "Модель", "Model"),
+        "label": t("Диапазон", "Диапазон", "Band"),
+    }
     st.dataframe(
         pd.DataFrame(
             [
                 {
-                    tr("Модель", "Model"): translated(m["name"]),
-                    tr("Валидация MAE", "Validation MAE"): m["validation"]["mae"],
-                    tr("Тест MAE", "Test MAE"): m["test"]["mae"],
-                    tr("Тест RMSE", "Test RMSE"): m["test"]["rmse"],
-                    tr("Қорытынды MAE", "Final MAE"): m["final_test"]["mae"],
+                    metrics["model"]: translated(m["name"]),
+                    t("MAE валидации", "Валидация MAE", "Validation MAE"): m["validation"]["mae"],
+                    t("MAE теста", "Тест MAE", "Test MAE"): m["test"]["mae"],
+                    "RMSE": m["test"]["rmse"],
+                    "R²": m["test"]["r2"],
+                    t("MAE итога", "Қорытынды MAE", "Final MAE"): m["final_test"]["mae"],
                 }
                 for m in info["models"]
             ]
-        ).round(2),
+        ).round(3),
         hide_index=True,
+        width="stretch",
     )
-    st.caption(
-        tr(
-            "Кеш кезеңдегі мақсат — емтихан. Қорытынды MAE бөлек есептелді. 3,01 барлық тестке, 2,91 көрсетілген 2 193 нәтижеге қатысты.",
-            "The late target is the exam. Final-grade MAE is evaluated separately. 3.01 covers all test rows, while 2.91 covers 2,193 displayed results.",
+    if stage == "late":
+        st.caption(
+            t(
+                "После РК2 модель прогнозирует экзамен. Столбец MAE итога учитывает веса 30%, 30% и 40%.",
+                "РК2-ден кейін модель емтиханды болжады. Қорытынды MAE үшін 30%, 30% және 40% салмақтары қолданылды.",
+                "After checkpoint 2 the target is the exam. Final MAE uses the 30/30/40 weighting.",
+            )
+        )
+    st.subheader(
+        t("Ошибка по фактическим оценкам", "Нақты бағалар бойынша қате", "Error by actual final grade")
+    )
+    bands = info["errors"]["final_bands"]
+    st.markdown(
+        band_bars_html(
+            [{"label": b["label"], "value": b["mae"], "display": f"{b['mae']:.2f}"} for b in bands]
+        ),
+        unsafe_allow_html=True,
+    )
+    st.dataframe(pd.DataFrame(bands).rename(columns=metrics).round(2), hide_index=True, width="stretch")
+    st.warning(
+        t(
+            "В тесте всего семь итогов ниже 50. На них ошибка особенно велика. Прогноз не определяет допуск.",
+            "Тестте 50-ден төмен жеті баға ғана бар. Бұл топта қате жоғары. Болжам емтиханға жіберу туралы шешімге жарамайды.",
+            "Only seven final grades were below 50. Their errors are high. Do not use the forecast for eligibility decisions.",
         )
     )
-    st.subheader(tr("Нақты қорытынды диапазондары бойынша қате", "Errors by actual final-grade band"))
-    metrics = {
-        "mae": "MAE",
-        "rmse": "RMSE",
-        "bias": tr("Ығысу", "Bias"),
-        "n": tr("Саны", "Count"),
-        "model": tr("Модель", "Model"),
-    }
-    st.dataframe(
-        pd.DataFrame(info["errors"]["final_bands"])
-        .rename(columns={"label": tr("Диапазон", "Band"), "count": tr("Саны", "Count"), **metrics})
-        .round(2),
-        hide_index=True,
-    )
-    context_comparison(model)
-    st.subheader(tr("Апталық тексеріс", "Weekly validation"))
-    weekly = pd.DataFrame(
-        [{translated("Неделя"): h["week"], **m} for h in read("weekly.json")["horizons"] for m in h["models"]]
-    )
+    with st.expander(
+        t(
+            "Крупные ошибки и вклад рейтингов",
+            "Үлкен қателер мен рейтингтердің үлесі",
+            "Large errors and rating effects",
+        )
+    ):
+        st.dataframe(
+            pd.DataFrame(info["errors"]["examples"])
+            .rename(
+                columns={
+                    "actual": t("Факт", "Нақты", "Actual"),
+                    "predicted": t("Прогноз", "Болжам", "Forecast"),
+                    "absolute_error": t("Ошибка", "Қате", "Error"),
+                }
+            )
+            .round(2),
+            hide_index=True,
+        )
+        st.write(
+            t("Средний модуль вклада SHAP", "SHAP үлесінің орташа модулі", "Mean absolute SHAP contribution")
+        )
+        st.bar_chart(pd.Series(info["catboost_shap"]["mean_abs_effect"], name="SHAP"), color="#797ce2")
+    with st.expander(
+        t(
+            "Распределение оценок в обучающей выборке",
+            "Оқыту бағаларының таралуы",
+            "Training grade distribution",
+        )
+    ):
+        st.bar_chart(pd.DataFrame(data["eda"]["histogram"]).set_index("label"), color="#797ce2")
+    st.subheader(t("Недельная модель", "Апталық тексеріс", "Weekly validation"))
+    rows = []
+    for h in read("weekly.json")["horizons"]:
+        for m in h["models"]:
+            rows.append(
+                {
+                    translated("Неделя"): h["week"],
+                    **m,
+                    quality_label(): pct(weekly_pct(h, "predicted" if m["model"] == "ridge" else "baseline")),
+                }
+            )
+    weekly = pd.DataFrame(rows)
     weekly["model"] = weekly["model"].map(translated)
-    st.dataframe(weekly.rename(columns=metrics).round(2), hide_index=True)
-    with st.expander(tr("Математикалық формулалар", "Mathematical formulas")):
+    st.dataframe(weekly.rename(columns=metrics).round(2), hide_index=True, width="stretch")
+    with st.expander(t("Математические формулы", "Математикалық формулалар", "Mathematical formulas")):
         for formula in [
             r"\hat y_{base,early}=R_1,\quad \hat E_{base,late}=(R_1+R_2)/2",
             r"f_{linear}(x)=\beta_0+\sum_j\beta_jx_j",
             r"f_{CatBoost}(x)=b+\eta\sum_{m=1}^{M}T_m(x),\quad\eta=0.07",
             r"\min_{w,b}\sum_i(y_i-b-w^Tz_i)^2+10\|w\|_2^2",
+            r"\hat G=0.30R_1+0.30R_2+0.40\hat E",
             r"MAE=\frac1n\sum_i|y_i-\hat y_i|,\quad RMSE=\sqrt{\frac1n\sum_i(y_i-\hat y_i)^2}",
+            r"A_{\pm5}=\frac{100\%}{n}\sum_{i=1}^{n}\mathbf{1}(|y_i-\hat y_i|\le5)",
         ]:
             st.latex(formula)
     st.markdown(
-        "[GitHub](https://github.com/bta2602/aiu-grade-forecast) · [AIU](https://aiu.kz/students/documents/academic-policy?lang=kk)"
+        "[GitHub](https://github.com/bta2602/aiu-grade-forecast) · [AIU](https://www.aiu.kz/students/documents/academic-policy?lang=kk)"
     )
-
-
-def main(navigation, model):
-    pages = [
-        tr("Қолмен енгізу", "Manual forecast"),
-        tr("Бағаларды жүктеу", "Upload grades"),
-        tr("Апталық журнал", "Weekly journal"),
-        tr("Модель сапасы", "Model quality"),
-    ]
-    with navigation:
-        page = st.radio(
-            tr("Бөлім", "Section"),
-            range(4),
-            format_func=lambda i: pages[i],
-            key="intl_nav",
-            label_visibility="collapsed",
-        )
-    subtitles = [
-        tr(
-            "Platonus журналындағы рейтингтерді енгізіңіз.",
-            "Enter the period ratings from your Platonus gradebook.",
-        ),
-        tr("Жеке кестені немесе дайын мысалды таңдаңыз.", "Choose a gradebook or explore a sample forecast."),
-        tr("Апта бойынша бағалар мен қатысуды салыстырыңыз.", "Compare marks and attendance by week."),
-        tr("Тесттегі болжам қателерін салыстырыңыз.", "Compare prediction errors on the test set."),
-    ]
-    st.markdown(page_heading_html("AIU Grade Forecast", pages[page], subtitles[page]), unsafe_allow_html=True)
-    [lambda: manual(model), lambda: uploads(model), weekly_page, lambda: evaluation(model)][page]()
