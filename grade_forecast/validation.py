@@ -141,34 +141,41 @@ def predict_weekly(report, week, marks, mc1=None, mc2=None):
         raise ValueError("Этот рубежный контроль ещё недоступен на выбранной неделе.")
     if not isinstance(marks, dict) or set(marks) != set(COMPONENT_WEIGHTS):
         raise ValueError("Заполни три ряда: лекции, лабораторные, самостоятельные работы.")
-    row = {}
+    features = {}
     observed = 0
+    zeros = 0
     for activity in COMPONENT_WEIGHTS:
         if not isinstance(marks[activity], (tuple, list)) or len(marks[activity]) != week:
             raise ValueError(f"Для каждого вида занятий нужно передать {week} недель.")
-        for i, value in enumerate(marks[activity], start=1):
+        scores = []
+        for value in marks[activity]:
             if isinstance(value, str):
                 value = value.strip().lower()
             is_blank = value is None or value is pd.NA or isinstance(value, (float, np.floating)) and np.isnan(value)
             if is_blank or isinstance(value, str) and value in ("", "н.п.", "a/np"):
-                score = np.nan
-            else:
-                score = 0.0 if value == "н" else numeric_mark(value)
-                observed += 1
-            row[f"{activity}_week_{i:02}"] = score
+                continue
+            score = 0.0 if value == "н" else numeric_mark(value)
+            scores.append(score)
+            zeros += int(score == 0)
+        features[activity] = sum(scores) / len(scores) if scores else None
+        observed += len(scores)
+    features["zero_share"] = zeros / observed if observed else None
     if week >= 7:
-        row["MC1"] = numeric_mark(mc1)
+        features["mc1"] = numeric_mark(mc1)
     if week >= 15:
-        row["MC2"] = numeric_mark(mc2)
+        features["mc2"] = numeric_mark(mc2)
     if not observed:
         return {"prediction": None, "observations": 0, "features": {}}
-    features, _, _ = mark_features(pd.DataFrame([row]), week)
-    horizon = next(h for h in report["horizons"] if h["week"] == week)
-    score = float(fitted_scores(horizon["predictor"], features)[0])
-    observed_features = {
-        key: None if pd.isna(val) else float(val) for key, val in features.iloc[0].items()
-    }
-    return {"prediction": score, "observations": observed, "features": observed_features}
+    # Same imputation, scaling and Ridge coefficients as fitted_scores, without
+    # constructing and grouping a one-row DataFrame for each uploaded course.
+    model = next(h["predictor"] for h in report["horizons"] if h["week"] == week)
+    score = model["intercept"]
+    for field, median, center, scale, weight in zip(
+        model["features"], model["medians"], model["centers"], model["scales"], model["weights"], strict=True
+    ):
+        value = features[field]
+        score += ((median if value is None else value) - center) / scale * weight
+    return {"prediction": min(100.0, max(0.0, score)), "observations": observed, "features": features}
 
 
 def weekly_report():
@@ -279,6 +286,67 @@ def private_ablation(data, counts, stage):
     }
 
 
+def compare_transcript(courses, bundle):
+    """Retrospective, paired scores for a single transcript. Never fit on the answers."""
+    from grade_forecast.history import previous_average
+    from grade_forecast.model import predict_batch
+    from grade_forecast.personalization import other_ratings
+    from grade_forecast.uploads import single_transcript_columns
+
+    if courses["course_id"].duplicated().any():
+        raise ValueError("Повторяется код дисциплины.")
+    if single_transcript_columns(courses) is None:
+        raise ValueError("Для проверки нужна ведомость одного студента.")
+    frame = courses.loc[courses.status.eq("completed")].copy()
+    frame = frame.assign(student=0, course=frame.course_id)
+    frame["prior"] = previous_average(frame, final="final_grade")
+    frame["others"] = other_ratings(frame)
+    frame = frame.dropna(subset=["final_grade", "r1", "r2", "exam_score"])
+
+    def optional(value):
+        return float(value) if pd.notna(value) else None
+
+    scores = {}
+    for key in ("early", "late"):
+        late = key == "late"
+        rows = [
+            (r.r1, r.r2 if late else None, optional(r.prior), optional(r.others) if not late else None)
+            for r in frame.itertuples(index=False)
+        ]
+        forecasts = predict_batch(bundle, rows)
+        previous = predict_batch(bundle, [(a, b, h, None if h is not None else c) for a, b, h, c in rows])
+        new = np.array([r["final_grade"] for r in forecasts], dtype=float)
+        old = np.array([r["final_grade"] for r in previous], dtype=float)
+        paired = np.isfinite(new) & np.isfinite(old)
+        target = frame.final_grade.to_numpy()
+        baseline = ((frame.r1 + frame.r2) / 2 if late else frame.r1).to_numpy()
+
+        def compare(mask):
+            return {
+                label: error_metrics(target[mask], values[mask])
+                for label, values in (("baseline", baseline), ("previous", old), ("current", new))
+            }
+
+        scores[key] = {
+            **compare(paired),
+            "with_both_inputs": compare(
+                paired & frame.prior.notna().to_numpy() & frame.others.notna().to_numpy()
+            )
+            if not late
+            else None,
+            "within5": int(np.sum(paired & (np.abs(new - target) <= 5))),
+            "in_range": sum(
+                int(p and bool(r["interval"]) and r["interval"][0] <= y <= r["interval"][1])
+                for r, y, p in zip(forecasts, target, paired, strict=True)
+            ),
+            "semesters": {
+                str(s): compare(paired & frame.semester.eq(s).to_numpy())
+                for s in sorted(frame.semester.unique())
+            },
+        }
+    return scores
+
+
 def private_report(directory, artifact_dir):
     from grade_forecast.history import previous_average
     from grade_forecast.model import load_bundle, predict
@@ -289,7 +357,7 @@ def private_report(directory, artifact_dir):
         completed.assign(student=0), final="final_grade"
     )
     data = completed.dropna(
-        subset=["rk1", "rk2", "r1", "r2", "exam_score", "final_grade"]
+        subset=["r1", "r2", "exam_score", "final_grade"]
     )
     if data.empty:
         raise ValueError("В AIU нет завершённых дисциплин с обоими рейтингами и экзаменом.")
@@ -301,6 +369,7 @@ def private_report(directory, artifact_dir):
         "n_courses": len(data),
         "n_completed_before_filter": int(courses["status"].eq("completed").sum()),
         "input_mapping": {"r1": "r1", "r2": "r2"},
+        "paired_forecasts": compare_transcript(courses, bundle),
         "stages": {},
     }
     target = data["final_grade"].to_numpy(dtype=float)

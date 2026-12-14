@@ -30,14 +30,24 @@ class PlanningTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             other_ratings(pd.concat([df, df.iloc[:1]]))
 
-    def test_context_only_early_without_prior(self):
+    def test_context_only_early_with_or_without_prior(self):
         p = predict(self.bundle, 75, other_r1=85)
         self.assertTrue(p["context_used"])
         self.assertAlmostEqual(p["final_grade"], 78.35, places=2)
         self.assertIn("other_r1", p["explanation"]["contributions"])
         e = p["explanation"]
         self.assertAlmostEqual(e["base"] + sum(e["contributions"].values()), e["raw_prediction"])
-        for r2, prior in [(80, None), (None, 0), (80, 85)]:
+        joint = predict(self.bundle, 75, prior_average=80, other_r1=85)
+        self.assertTrue(joint["history_used"] and joint["context_used"])
+        explanation = joint["explanation"]
+        self.assertEqual(set(explanation["contributions"]), {"r1", "prior_average", "other_r1"})
+        self.assertAlmostEqual(
+            explanation["base"] + sum(explanation["contributions"].values()), joint["final_grade"]
+        )
+        self.assertEqual(
+            predict_batch(self.bundle, [(75, None, 80, 85)])[0]["final_grade"], joint["final_grade"]
+        )
+        for r2, prior in [(80, None), (80, 85)]:
             self.assertEqual(
                 predict(self.bundle, 75, r2, prior_average=prior, other_r1=85),
                 predict(self.bundle, 75, r2, prior_average=prior),

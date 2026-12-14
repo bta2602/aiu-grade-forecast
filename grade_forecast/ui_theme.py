@@ -1,12 +1,10 @@
 """StudyHUB / Campus design system adapted for the AIU grade forecast Streamlit app."""
 
-import base64
 from functools import lru_cache
 from html import escape
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-FONT_PATH = ROOT / "assets" / "InterVariable.woff2"
 
 # Primary indigo palette aligned with DB-DT tokens.css
 ACCENT_PRIMARY = "#504bc2"
@@ -32,17 +30,14 @@ BRAND_SVG = """
 
 @lru_cache(maxsize=1)
 def _font_face_css() -> str:
-    if not FONT_PATH.is_file():
-        return ""
-    encoded = base64.b64encode(FONT_PATH.read_bytes()).decode("ascii")
-    return f"""
-@font-face {{
+    return """
+@font-face {
   font-family: 'InterVariable';
-  src: url('data:font/woff2;base64,{encoded}') format('woff2');
+  src: url('./app/static/InterVariable.woff2') format('woff2');
   font-weight: 100 900;
   font-style: normal;
   font-display: swap;
-}}
+}
 """
 
 
@@ -152,6 +147,7 @@ def _theme_tokens(dark: bool) -> str:
 """
 
 
+@lru_cache(maxsize=2)
 def build_theme_css(dark: bool = False) -> str:
     return f"""
 <style>
@@ -307,13 +303,13 @@ section[data-testid="stSidebar"] [data-testid="stSidebarContent"] {{
 }}
 
 /* Vertical Navigation inside Sidebar */
-.st-key-section_nav [role="radiogroup"] {{
+:is(.st-key-section_nav, .st-key-intl_nav) [role="radiogroup"] {{
   display: flex;
   flex-direction: column;
   gap: 5px;
 }}
 
-.st-key-section_nav label {{
+:is(.st-key-section_nav, .st-key-intl_nav) label {{
   width: 100%;
   min-height: 44px;
   margin: 0 !important;
@@ -326,22 +322,22 @@ section[data-testid="stSidebar"] [data-testid="stSidebarContent"] {{
   transition: background-color 140ms ease, color 140ms ease, box-shadow 140ms ease;
 }}
 
-.st-key-section_nav label > div:first-child {{
+:is(.st-key-section_nav, .st-key-intl_nav) label > div:first-child {{
   display: none !important;
 }}
 
-.st-key-section_nav label:hover {{
+:is(.st-key-section_nav, .st-key-intl_nav) label:hover {{
   background: var(--campus-hover) !important;
 }}
 
-.st-key-section_nav label:has(input:checked) {{
+:is(.st-key-section_nav, .st-key-intl_nav) label:has(input:checked) {{
   background: var(--campus-selected) !important;
   color: var(--campus-accent) !important;
   font-weight: 650 !important;
   box-shadow: inset 0 1px 0 rgb(255 255 255 / 26%);
 }}
 
-.st-key-section_nav label p {{
+:is(.st-key-section_nav, .st-key-intl_nav) label p {{
   color: inherit !important;
   font-weight: inherit !important;
   font-size: 0.9rem !important;
@@ -1007,17 +1003,18 @@ p, li, span, label, [data-testid="stMarkdownContainer"] {{
   color: var(--campus-accent);
   font-weight: 560;
 }}
+{(ROOT / 'assets' / 'campus.css').read_text(encoding='utf-8')}
 </style>
 """.strip()
 
 
-def brand_header_html() -> str:
+def brand_header_html(subtitle="Прогноз успеваемости") -> str:
     return f"""
 <div class="campus-brand">
   {BRAND_SVG}
   <div class="campus-brand-text">
     <div class="campus-brand-title">AIU Forecast</div>
-    <div class="campus-brand-sub">Прогноз успеваемости</div>
+    <div class="campus-brand-sub">{escape(subtitle)}</div>
   </div>
 </div>
 """.strip()

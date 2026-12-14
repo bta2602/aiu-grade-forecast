@@ -195,9 +195,12 @@ def _score(value, label):
         raise ValueError(f"{label} должен содержать число от 0 до 100.") from exc
 
 
-def _cell(row, mapping, field):
-    column = mapping.get(field)
-    return row[column] if column else None
+def _records(frame, mapping, fields):
+    """Iterate only selected columns and preserve the source row numbers."""
+    columns = [mapping.get(field) for field in fields]
+    data = {c: frame[c].to_numpy(copy=False) for c in columns if c}
+    missing = [None] * len(frame)
+    return zip(frame.index, *(data.get(c, missing) for c in columns), strict=True)
 
 
 def _consistent_student(frame):
@@ -224,7 +227,7 @@ def ongoing_courses(frame):
     return mask if mask.any() and not mask.all() else None
 
 
-def transcript_history(frame):
+def _transcript_terms(frame):
     columns = single_transcript_columns(frame)
     if columns is None:
         raise ValueError("Для расчёта нужна ведомость одного студента со столбцами семестра, статуса и итога.")
@@ -234,6 +237,27 @@ def transcript_history(frame):
     year = next((c for c in frame if _name(c) in {"academicyear", "учебныйгод", "оқужылы"}), None)
     if year and frame[year].map(_text).groupby(term).nunique().gt(1).any():
         raise ValueError("Номер семестра повторяется в разных учебных годах. Укажи сквозную нумерацию семестров.")
+    return columns, term
+
+
+def transcript_context(frame, mapping):
+    """Mean of valid peer course R1 values, never the current subject or another term."""
+    from grade_forecast.personalization import other_ratings
+
+    _, terms = _transcript_terms(frame)
+    names = frame[mapping["course"]].map(_name)
+    if names.eq("").any():
+        raise ValueError("Укажи название дисциплины.")
+    ratings = pd.to_numeric(frame[mapping["r1"]].map(lambda v: _text(v).replace(",", ".")), errors="coerce")
+    data = pd.DataFrame({"course": names, "student": 0, "semester": terms,
+                         "r1": ratings.where(ratings.between(0, 100))})
+    if data.duplicated(["course", "semester"]).any():
+        raise ValueError("Повторяется дисциплина в одном семестре.")
+    return other_ratings(data)
+
+
+def transcript_history(frame):
+    columns, term = _transcript_terms(frame)
     completed = frame[columns["status"]].map(lambda s: _text(s).casefold().replace("ё", "е")).isin(COMPLETED)
     final = pd.Series(float("nan"), index=frame.index)
     for number, value in frame.loc[completed, columns["final"]].items():
@@ -249,42 +273,41 @@ def rating_forecasts(frame, mapping, bundle, *, derived_history=None):
         raise ValueError("Укажи столбец с рейтингом первого периода (Р1).")
     rows = []
     pending = []
-    for number, row in frame.iterrows():
-        course = _text(_cell(row, mapping, "course"))
+    fields = ("course", "r1", "r2", "prior_average", "other_r1")
+    for number, course, first, second, previous, other in _records(frame, mapping, fields):
+        course = _text(course)
         output = {"Строка": number, "Дисциплина": course, "Этап": None, "Итог": None, "Экзамен": None}
         try:
-            r1 = _score(_cell(row, mapping, "r1"), "Р1")
-            r2 = _cell(row, mapping, "r2")
-            r2 = _score(r2, "Р2") if _text(r2) else None
-            prior = _cell(row, mapping, "prior_average")
-            if _text(prior):
-                prior = _score(prior, "Средний балл прошлых семестров")
+            r1 = _score(first, "Р1")
+            r2 = _score(second, "Р2") if _text(second) else None
+            if _text(previous):
+                prior = _score(previous, "Средний балл прошлых семестров")
             elif derived_history is not None and pd.notna(derived_history.at[number]):
                 prior = _score(derived_history.at[number], "Средний балл прошлых семестров")
             else:
                 prior = None
-            other = _cell(row, mapping, "other_r1")
-            other = (
-                _score(other, ALIASES["other_r1"][0])
-                if r2 is None and prior is None and _text(other)
-                else None
-            )
-            pending.append((output, (r1, r2, prior,other)))
+            other = _score(other, ALIASES["other_r1"][0]) if r2 is None and _text(other) else None
+            pending.append((output, (r1, r2, prior, other)))
         except ValueError as exc:
             output["Статус"] = str(exc)
         rows.append(output)
     forecasts = predict_batch(bundle, (inputs for _, inputs in pending))
-    for (output, (_, r2, prior,_)), result in zip(pending, forecasts, strict=True):
-        output.update({"Этап": "После РК1" if r2 is None else "После РК2",
-                       "Итог": result["final_grade"], "Экзамен": result["exam_score"],
-                       "Статус": STATUS[result["status"]]})
+    for (output, (_, r2, prior, _)), result in zip(pending, forecasts, strict=True):
+        output.update(
+            {
+                "Этап": "После РК1" if r2 is None else "После РК2",
+                "Итог": result["final_grade"],
+                "Экзамен": result["exam_score"],
+                "Статус": STATUS[result["status"]],
+            }
+        )
         if mapping.get("prior_average") or derived_history is not None:
             output["История учтена"] = "Да" if result["history_used"] else "Нет"
             output["Средний прошлых семестров"] = prior
         if mapping.get("other_r1"):
             output["Другие Р1 учтены"] = "Да" if result["context_used"] else "Нет"
         if result["guidance"]:
-            output["Нижняя граница"],output["Верхняя граница"]=result["interval"] or (None,None)
+            output["Нижняя граница"], output["Верхняя граница"] = result["interval"] or (None, None)
     return pd.DataFrame(rows)
 
 
@@ -308,9 +331,10 @@ def weekly_forecasts(frame, mapping, report, horizon):
             marks = {activity: [None] * horizon for activity in COMPONENT_WEIGHTS}
             written = set()
             controls = {}
-            for number, row in group.iterrows():
+            fields = ("week", *COMPONENT_WEIGHTS, "mc1", "mc2")
+            for number, week_value, *values in _records(group, mapping, fields):
                 try:
-                    week = float(_text(_cell(row, mapping, "week")).replace(",", "."))
+                    week = float(_text(week_value).replace(",", "."))
                     if not math.isfinite(week) or not week.is_integer() or not 1 <= week <= 15:
                         raise ValueError
                 except ValueError:
@@ -321,15 +345,15 @@ def weekly_forecasts(frame, mapping, report, horizon):
                 if week in written:
                     raise ValueError(f"Строка {number}. У дисциплины две записи за неделю {week}.")
                 written.add(week)
-                for activity in COMPONENT_WEIGHTS:
-                    value = _text(_cell(row, mapping, activity)).lower()
+                for activity, raw in zip(COMPONENT_WEIGHTS, values[:-2], strict=True):
+                    value = _text(raw).lower()
                     if value not in ("", "н", "н.п.", "a/np"):
                         value = _score(value, f"Балл «{ALIASES[activity][0]}» за неделю {week}")
                     marks[activity][week - 1] = value
-                for field, cutoff in (("mc1", 7), ("mc2", 15)):
+                for (field, cutoff), raw in zip((("mc1", 7), ("mc2", 15)), values[-2:], strict=True):
                     if horizon < cutoff:
                         continue
-                    cell_val = _text(_cell(row, mapping, field))
+                    cell_val = _text(raw)
                     if cell_val:
                         parsed = _score(cell_val, ALIASES[field][0])
                         if field in controls and not math.isclose(controls[field], parsed, abs_tol=1e-9):

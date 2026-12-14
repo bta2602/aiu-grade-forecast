@@ -68,6 +68,21 @@ def fit_guidance(data, bundle, export):
     cb.fit(context[["r1", "other_r1"]].to_numpy(), context.final.to_numpy())
     context_model = {"name": "catboost", "estimator": cb, "parameters": params}
     report = {"nominal_coverage": 0.90, "context_training_rows": len(context), "models": {}}
+    combined = context.dropna(subset=["prior_average"])
+    combined_fields = ["r1", "prior_average", "other_r1"]
+    combined_params = {"depth": 5, "iterations": 160, "loss_function": "MAE"}
+    joint = None
+    if "early" in bundle.get("history_stages", {}) and not combined.empty:
+        estimator = CatBoostRegressor(
+            **combined_params,
+            random_seed=716,
+            learning_rate=0.07,
+            thread_count=2,
+            allow_writing_files=False,
+            verbose=False,
+        ).fit(combined[combined_fields].to_numpy(), combined.final.to_numpy())
+        joint = {"name": "catboost", "estimator": estimator, "parameters": combined_params}
+        report["combined_training_rows"] = len(combined)
     for stage, rating_fields in FEATURES.items():
         alert = screen(training, validation, test, rating_fields)
         variants = [("base", bundle["stages"][stage], rating_fields)]
@@ -75,6 +90,8 @@ def fit_guidance(data, bundle, export):
             variants.append(("history", bundle["history_stages"][stage], rating_fields + ["prior_average"]))
         if stage == "early":
             variants.append(("context", context_model, ["r1", "other_r1"]))
+            if joint is not None:
+                variants.append(("combined", joint, combined_fields))
         for variant, model, fields in variants:
             v = validation.dropna(subset=fields)
             t = test.dropna(subset=fields)
@@ -102,4 +119,6 @@ def fit_guidance(data, bundle, export):
             report["models"][stage + "_" + variant] = stats
             model["guidance"] = stats
     bundle["context_early"] = {**export(context_model), "guidance": context_model["guidance"]}
+    if joint is not None:
+        bundle["combined_early"] = {**export(joint), "guidance": joint["guidance"]}
     return report

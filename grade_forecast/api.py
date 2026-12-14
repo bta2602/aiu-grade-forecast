@@ -18,7 +18,7 @@ class Ratings(BaseModel):
     r2: Grade | None = Field(default=None, description="Второй рейтинг, если уже опубликован.")
     other_r1: Grade | None = Field(
         default=None,
-        description="Среднее известных Р1 других предметов этого семестра. Только ранний прогноз без истории.",
+        description="Среднее известных Р1 других предметов этого семестра. Только для раннего прогноза.",
     )
     prior_average: Grade | None = Field(
         default=None,

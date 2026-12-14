@@ -7,6 +7,7 @@ from pathlib import Path
 import pandas as pd
 import streamlit as st
 
+from grade_forecast.campus import shell, parsed_upload, upload_choices, preview, offer_context
 from grade_forecast.model import DEFAULT_ARTIFACTS, load_bundle, predict
 from grade_forecast.planner_ui import context_comparison, other_input, planner, show_journal
 from grade_forecast.ui_theme import (
@@ -14,8 +15,6 @@ from grade_forecast.ui_theme import (
     ACCENT_PRIMARY,
     ACCENT_SECONDARY,
     band_bars_html,
-    brand_header_html,
-    build_theme_css,
     campus_table_html,
     forecast_hero_card_html,
     formula_header_html,
@@ -25,11 +24,9 @@ from grade_forecast.ui_theme import (
 )
 from grade_forecast.uploads import (
     ALIASES,
-    excel_sheets,
     guess_columns,
     ongoing_courses,
     rating_forecasts,
-    read_grade_file,
     results_csv,
     sample_file,
     single_transcript_columns,
@@ -130,11 +127,11 @@ def forecast_page(bundle, report):
 
     controls, result = st.columns([1, 1.12], gap="large")
     with controls:
-        with st.container(border=True):
+        with st.container(border=True, key="campus_inputs"):
             st.markdown(
                 panel_header_html(
                     "Входные рейтинги",
-                    "Введи рейтинги периода из журнала Platonus. Они учитывают текущие работы и рубежный контроль.",
+                    "Укажите рейтинги за период из журнала Platonus.",
                 ),
                 unsafe_allow_html=True,
             )
@@ -158,7 +155,7 @@ def forecast_page(bundle, report):
                 )
 
             other = other_input(bundle, r2, history)
-    prediction = predict(bundle,r1,r2,prior_average=history,other_r1=other)
+    prediction = predict(bundle, r1, r2, prior_average=history, other_r1=other)
     method = prediction["model"]
     stage_report = report["stages"][stage]
 
@@ -172,7 +169,7 @@ def forecast_page(bundle, report):
             st.markdown(
                 forecast_hero_card_html(
                     "Прогноз итоговой оценки",
-                    decimal(prediction["final_grade"]),
+                    decimal(prediction["final_grade"], 2),
                     note,
                     unit="/ 100",
                     badge=MODEL_NAMES.get(method, method),
@@ -207,7 +204,7 @@ def forecast_page(bundle, report):
 
         if prediction["context_used"]:
             mae_str = decimal(prediction["guidance"]["mae"], 2)
-            history_note = "С учётом других предметов"
+            history_note = "История и другие предметы" if prediction["history_used"] else "С учётом других предметов"
         elif prediction.get("history_used"):
             history_metrics = report["extensions"][stage]["history"]["test"]
             mae_str = decimal(history_metrics["candidate_mae"], 2)
@@ -222,7 +219,7 @@ def forecast_page(bundle, report):
             kpi_grid_html(
                 [
                     {
-                        "label": "Точность на тесте (MAE)",
+                        "label": "Средняя ошибка (MAE)",
                         "value": mae_str,
                         "unit": "балла",
                         "note": history_note,
@@ -250,7 +247,7 @@ def forecast_page(bundle, report):
                 "(ошибка в группе 0–49 велика), поэтому точечный прогноз может завышать результат."
             )
 
-    planner(r1,r2,prediction)
+    planner(r1, r2, prediction)
     details = prediction.get("explanation")
     if details:
         with st.expander("Как получился прогноз (разложение и формула)", expanded=False):
@@ -304,8 +301,8 @@ def upload_page(bundle, weekly_available):
         page_heading_html(
             eyebrow="Массовый расчёт",
             title="Загрузить оценки",
-            subtitle="Загрузи ведомость CSV или Excel XLSX, проверь соответствие столбцов и выгрузи готовый прогноз по всем дисциплинам.",
-            badge="CSV · XLSX · до 5 МБ",
+            subtitle="Выберите ведомость Platonus или попробуйте прогноз на примере.",
+            badge="",
             tone="accent",
         ),
         unsafe_allow_html=True,
@@ -330,51 +327,22 @@ def upload_page(bundle, weekly_available):
                 "за РК2 — в строку 15-й. Недельная модель обучена на 33 студентах курса Java."
             )
         else:
-            st.write(
-                "Одна строка — одна дисциплина. Для первого прогноза достаточно Р1. "
-                "Если заполнен Р2, появятся прогноз экзамена и ожидаемый итог."
-            )
-            st.caption("Р1 и Р2 — рейтинги всего периода в Platonus. РК1 и РК2 — оценки за отдельные рубежные работы.")
+            st.write("Для первого прогноза нужен Р1. Добавьте Р2, чтобы узнать ожидаемый балл за экзамен.")
+            st.caption("Одна строка на предмет. Используйте рейтинги за период из Platonus, а не отдельные оценки за РК.")
 
-        demo = sample_file(weekly, history)
-        template, example = st.columns([1.3, 1.7])
-        with template:
-            st.download_button(
-                "Скачать шаблон CSV",
-                demo,
-                "weekly_grades.csv" if weekly else "period_grades.csv",
-                "text/csv",
-                icon=":material/download:",
-                key=f"template_{weekly}",
-                on_click="ignore",
-            )
-        with example:
-            use_demo = st.toggle("Показать пример с вымышленными оценками", key=f"demo_{weekly}")
 
-        uploaded = st.file_uploader(
-            "Загрузи ведомость",
-            type=["csv", "xlsx"],
-            key=f"upload_{weekly}",
-            help="CSV в UTF-8 или Windows-1251, Excel XLSX. До 5 МБ и 5 000 строк. Оценки обрабатываются в памяти текущего приложения.",
-        )
-
+    uploaded, use_demo, demo = upload_choices(weekly, sample_file(weekly, history))
     if uploaded is None and not use_demo:
         return
     try:
         if uploaded is None:
             name, payload = "example.csv", demo
-            st.caption("Сейчас показаны вымышленные данные из шаблона.")
+            st.caption("Сейчас показаны вымышленные данные для демонстрации.")
         else:
             name, payload = uploaded.name, uploaded.getvalue()
-        sheet = None
-        if name.lower().endswith(".xlsx"):
-            sheets = excel_sheets(payload)
-            sheet = (
-                st.selectbox("Лист книги", sheets, key=f"sheet_{sha256(payload).hexdigest()[:16]}")
-                if len(sheets) > 1
-                else sheets[0]
-            )
-        frame = read_grade_file(name, payload, sheet)
+        frame, sheet = parsed_upload(
+            name, payload, lambda sheets: st.selectbox("Лист книги", sheets, key=f"sheet_{sha256(payload).hexdigest()[:16]}")
+        )
         fields = (
             ["course", "week", "lecture", "lab", "self_work", "mc1", "mc2"]
             if weekly
@@ -419,7 +387,8 @@ def upload_page(bundle, weekly_available):
                 )
                 if derive:
                     derived = transcript_history(frame)
-            st.caption("Средний Р1 других предметов учитывается только без Р2 и истории. Границы рассчитаны по прошлым ошибкам, итог может выйти за их пределы.")
+            st.caption("Средний Р1 других предметов учитывается до Р2. Если есть история, модель использует оба признака. Границы рассчитаны по прошлым ошибкам, итог может выйти за их пределы.")
+            frame, mapping = offer_context(frame, mapping, f"{sha256(payload).hexdigest()[:16]}_{sheet}")
             ongoing = ongoing_courses(frame)
             if ongoing is not None and st.checkbox(
                 "Показать только текущие дисциплины",
@@ -432,6 +401,7 @@ def upload_page(bundle, weekly_available):
         st.warning(str(exc))
         return
 
+    preview(results)
     ready = int(results["Итог"].notna().sum())
     avg_final = results["Итог"].dropna().mean() if ready else None
     st.markdown(
@@ -1134,13 +1104,13 @@ def main():
         page_title="AIU Forecast · Прогноз итоговой оценки",
         page_icon="🎓",
         layout="wide",
-        initial_sidebar_state="expanded",
+        initial_sidebar_state="auto",
     )
 
-    language = st.sidebar.selectbox('Тіл / Язык / Language', ['ru', 'kk', 'en'], format_func=lambda x: {'ru': 'Русский', 'kk': 'Қазақша', 'en': 'English'}[x], key='language')
+    navigation, language, dark_mode = shell()
     if language != 'ru':
         from grade_forecast.localized_ui import main as localized_main
-        localized_main()
+        localized_main(navigation, cached_bundle((ARTIFACTS / "forecast.json").stat().st_mtime_ns))
         return
     bundle_file = ARTIFACTS / "forecast.json"
     weekly_available = (ARTIFACTS / "weekly.json").is_file()
@@ -1150,43 +1120,20 @@ def main():
         + ["Точность модели"]
     )
 
-    with st.sidebar:
-        st.markdown(brand_header_html(), unsafe_allow_html=True)
-        st.markdown('<div class="sidebar-nav-label">Навигация</div>', unsafe_allow_html=True)
-        section = st.radio(
-            "Раздел",
-            sections,
-            key="section_nav",
-            label_visibility="collapsed",
-        )
-        st.markdown("<div style='height: 12px'></div>", unsafe_allow_html=True)
-        dark_mode = st.toggle("Тёмная тема", value=False, key="dark_theme")
-        st.markdown(
-            """
-            <div class="sidebar-credit">
-              <strong>Astana International University</strong><br/>
-              15 учебных недель · 100-балльная шкала<br/>
-              Оценка носит рекомендательный характер
-            </div>
-            """,
-            unsafe_allow_html=True,
-        )
-
-    st.markdown(build_theme_css(dark=dark_mode), unsafe_allow_html=True)
+    with navigation:
+        section = st.radio("Раздел", sections, key="section_nav", label_visibility="collapsed")
 
     if not bundle_file.is_file() or not (ARTIFACTS / "public_metrics.json").is_file():
         st.info("Для первого запуска подготовь данные и обучи модели по инструкции в README проекта.")
         st.stop()
 
     bundle = cached_bundle(bundle_file.stat().st_mtime_ns)
-    report = read_report("public_metrics.json")
-
     if section == "Загрузить оценки":
         upload_page(bundle, weekly_available)
     elif section == "Ручной ввод":
-        forecast_page(bundle, report)
+        forecast_page(bundle, read_report("public_metrics.json"))
     elif section == "Точность модели":
-        model_evaluation(report, dark_mode)
+        model_evaluation(read_report("public_metrics.json"), dark_mode)
         context_comparison(bundle)
     elif section == "Недельный журнал":
         weekly_evaluation(dark_mode)

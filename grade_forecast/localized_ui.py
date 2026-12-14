@@ -9,16 +9,15 @@ from pathlib import Path
 import pandas as pd
 import streamlit as st
 
-from grade_forecast.model import load_bundle, predict
+from grade_forecast.model import predict
+from grade_forecast.campus import parsed_upload, upload_choices, preview, offer_context
 from grade_forecast.planner_ui import context_comparison, other_input, planner, show_journal
-from grade_forecast.ui_theme import build_theme_css
+from grade_forecast.ui_theme import page_heading_html
 from grade_forecast.uploads import (
     ALIASES,
-    excel_sheets,
     guess_columns,
     ongoing_courses,
     rating_forecasts,
-    read_grade_file,
     results_csv,
     sample_file,
     single_transcript_columns,
@@ -32,11 +31,6 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def tr(kk, en):
     return kk if st.session_state.get("language") == "kk" else en
-
-
-@st.cache_resource
-def bundle(stamp):
-    return load_bundle()
 
 
 @st.cache_data
@@ -88,6 +82,10 @@ LABELS = {
 }
 
 ERRORS = {
+    "Повторяется дисциплина в одном семестре.": (
+        "Бір семестрде пән қайталанды.",
+        "Duplicate course in the same semester.",
+    ),
     "Каждому назначению нужен отдельный столбец.": (
         "Әр өріске бөлек баған таңдаңыз.",
         "Choose a different column for each field.",
@@ -230,74 +228,87 @@ def error(exc):
 
 def stage_selector(label, key):
     stages = {stage: translated(stage) for stage in ("early", "late")}
-    return st.radio(label, list(stages), format_func=stages.get, key=key)
+    return st.radio(label, list(stages), format_func=stages.get, key=key, horizontal=True)
 
 
 def manual(model):
-    st.header(tr("Қолмен енгізу", "Manual forecast"))
-    stage = stage_selector(tr("Болжам кезеңі", "Forecast stage"), "intl_stage")
-    st.caption(
-        tr(
-            "Platonus журналындағы кезең рейтингтерін енгізіңіз. РК жұмысының жеке бағасын кезең рейтингімен шатастырмаңыз.",
-            "Enter period ratings from Platonus. A checkpoint test score and a period rating are different fields.",
-        )
-    )
-    r1 = st.number_input(
-        tr("Бірінші кезең рейтингі (Р1)", "First period rating (R1)"), 0.0, 100.0, 75.0, key="intl_r1"
-    )
-    r2 = (
-        st.number_input(
-            tr("Екінші кезең рейтингі (Р2)", "Second period rating (R2)"),
-            0.0,
-            100.0,
-            80.0,
-            key="intl_r2",
-        )
-        if stage == "late"
-        else None
-    )
-    use = st.checkbox(
-        tr("Бұрынғы семестрлердің орташа балын қосу", "Use prior-semester average"), key="intl_history"
-    )
-    prior = (
-        st.number_input(
-            tr("Бұрынғы орташа балл (0–100)", "Prior average (0–100)"),
-            0.0,
-            100.0,
-            80.0,
-            key="intl_prior",
-        )
-        if use
-        else None
-    )
-    st.caption(
-        tr(
-            "Тек бұрын аяқталған пәндердің арифметикалық ортасы. Әр пәннің салмағы бірдей, ағымдағы семестр кірмейді.",
-            "Arithmetic mean of completed courses in earlier semesters. Each course has equal weight. Exclude the current semester.",
-        )
-    )
-    other = other_input(model, r2, prior)
-    p = predict(model, r1, r2, prior_average=prior, other_r1=other)
-    if p["final_grade"] is not None:
-        st.metric(tr("Қорытынды баға болжамы", "Predicted final grade"), f"{p['final_grade']:.2f} / 100")
-    else:
-        st.warning(
-            translated(
-                {
-                    "rating_below_50": "Средний рейтинг ниже 50",
-                    "exam_below_50": "Прогноз экзамена ниже 50",
-                }[p["status"]]
+    left, right = st.columns([1, 1.05], gap="medium")
+    with left, st.container(border=True, key="campus_inputs"):
+        stage = stage_selector(tr("Болжам кезеңі", "Forecast stage"), "intl_stage")
+        st.caption(
+            tr(
+                "Platonus журналындағы кезең рейтингтерін енгізіңіз. РК жұмысының жеке бағасын кезең рейтингімен шатастырмаңыз.",
+                "Enter period ratings from Platonus. A checkpoint test score and a period rating are different fields.",
             )
         )
-    if r2 is not None:
-        st.metric(tr("Емтихан болжамы", "Predicted exam"), f"{p['exam_score']:.2f} / 100")
-        st.latex(r"\hat G=0.30R_1+0.30R_2+0.40\hat E")
-    st.warning(
-        tr(
-            "Бұл бағдарлық болжам. Нақты қорытындысы 50-ден төмен жеті тест жазбасында қате өте жоғары болды. Жүйе үлгермеу қаупін сенімді анықтамайды. Ресми допуск пен бағаны университет анықтайды.",
-            "This forecast is advisory. Errors were very large on the seven test records with final grades below 50. The system does not reliably detect failure risk. Official admission and grades are determined by the university.",
+        r1 = st.number_input(
+            tr("Бірінші кезең рейтингі (Р1)", "First period rating (R1)"), 0.0, 100.0, 75.0, key="intl_r1"
         )
-    )
+        r2 = (
+            st.number_input(
+                tr("Екінші кезең рейтингі (Р2)", "Second period rating (R2)"),
+                0.0,
+                100.0,
+                80.0,
+                key="intl_r2",
+            )
+            if stage == "late"
+            else None
+        )
+        use = st.checkbox(
+            tr("Бұрынғы семестрлердің орташа балын қосу", "Use prior-semester average"), key="intl_history"
+        )
+        prior = (
+            st.number_input(
+                tr("Бұрынғы орташа балл (0–100)", "Prior average (0–100)"),
+                0.0,
+                100.0,
+                80.0,
+                key="intl_prior",
+            )
+            if use
+            else None
+        )
+        st.caption(
+            tr(
+                "Тек бұрын аяқталған пәндердің арифметикалық ортасы. Әр пәннің салмағы бірдей, ағымдағы семестр кірмейді.",
+                "Arithmetic mean of completed courses in earlier semesters. Each course has equal weight. Exclude the current semester.",
+            )
+        )
+        other = other_input(model, r2, prior)
+    p = predict(model, r1, r2, prior_average=prior, other_r1=other)
+    with right:
+        if p["final_grade"] is not None:
+            with st.container(key="intl_score"):
+                st.metric(
+                    tr("Қорытынды баға болжамы", "Predicted final grade"), f"{p['final_grade']:.2f} / 100"
+                )
+                if p["guidance"]:
+                    mae = p["guidance"]["mae"]
+                    st.caption(
+                        tr(
+                            f"Тесттегі орташа қате · {mae:.2f} балл",
+                            f"Mean absolute test error · {mae:.2f} points",
+                        )
+                    )
+        else:
+            st.warning(
+                translated(
+                    {
+                        "rating_below_50": "Средний рейтинг ниже 50",
+                        "exam_below_50": "Прогноз экзамена ниже 50",
+                    }[p["status"]]
+                )
+            )
+        if r2 is not None:
+            st.metric(tr("Емтихан болжамы", "Predicted exam"), f"{p['exam_score']:.2f} / 100")
+            st.latex(r"\hat G=0.30R_1+0.30R_2+0.40\hat E")
+        st.warning(
+            tr(
+                "Нақты бағасы 50-ден төмен жеті жазбада қате жоғары болды. Емтиханға жіберу мен ресми бағаны университет анықтайды.",
+                "Errors were high on the seven grades below 50. Only the university determines eligibility and official grades.",
+            )
+        )
     planner(r1, r2, p)
     with st.expander(tr("Болжам түсіндірмесі", "Prediction explanation")):
         e = p["explanation"]
@@ -335,7 +346,6 @@ def localized_template(weekly):
 
 
 def uploads(model):
-    st.header(tr("Бағаларды жүктеу", "Upload grades"))
     weekly = st.radio(
         tr("Дерек түрі", "Data type"),
         [False, True],
@@ -343,6 +353,7 @@ def uploads(model):
             True: tr("Апталық бағалар", "Weekly marks"),
             False: tr("Кезең рейтингтері", "Period ratings"),
         }.get,
+        horizontal=True,
         key="intl_upload_kind",
     )
     horizon = (
@@ -362,24 +373,17 @@ def uploads(model):
             )
         )
     template = localized_template(weekly)
-    st.download_button(
-        tr("CSV үлгісі", "CSV template"), template, "template.csv", "text/csv", on_click="ignore"
-    )
-    demo = st.checkbox(tr("Ойдан алынған мысал", "Use fictional example"), key="intl_demo")
-    file = st.file_uploader(
-        tr("Бағалар кестесі", "Gradebook"), type=["csv", "xlsx"], key=f"intl_file_{weekly}"
-    )
+    file, demo, template = upload_choices(weekly, template, localized=True)
     if file is None and not demo:
         return
     try:
         name, payload = (file.name, file.getvalue()) if file else ("example.csv", template)
         identifier = sha256(payload).hexdigest()[:16]
-        sheet = (
-            st.selectbox(tr("Парақ", "Sheet"), excel_sheets(payload), key=f"intl_sheet_{identifier}")
-            if name.lower().endswith(".xlsx")
-            else None
+        frame, sheet = parsed_upload(
+            name,
+            payload,
+            lambda sheets: st.selectbox(tr("Парақ", "Sheet"), sheets, key=f"intl_sheet_{identifier}"),
         )
-        frame = read_grade_file(name, payload, sheet)
         fields = (
             ["course", "week", "lecture", "lab", "self_work", "mc1", "mc2"]
             if weekly
@@ -419,6 +423,8 @@ def uploads(model):
             )
         ):
             history = transcript_history(frame)
+        if not weekly:
+            frame, mapping = offer_context(frame, mapping, f"{identifier}_{sheet}")
         ongoing = None if weekly else ongoing_courses(frame)
         if ongoing is not None and st.checkbox(
             tr("Тек ағымдағы пәндерді көрсету", "Show only current courses"),
@@ -431,12 +437,13 @@ def uploads(model):
             if weekly
             else rating_forecasts(frame, mapping, model, derived_history=history)
         )
+        preview(result)
         shown = display_table(result)
         if not weekly:
             st.caption(
                 tr(
-                    "Басқа пәндердің Р1 орташа балы тек Р2 мен оқу тарихы жоқ кезде ескерілді. Шектер бұрынғы қателерге негізделген, нақты баға одан тыс болуы мүмкін.",
-                    "Other courses’ R1 mean applies only without R2 or history. Bounds use past errors. Actual grades may fall outside them.",
+                    "Басқа пәндердің Р1 орташа балы Р2 шыққанға дейін оқу тарихымен бірге де ескерілді. Шектер бұрынғы қателерге негізделген, нақты баға одан тыс болуы мүмкін.",
+                    "Other courses’ R1 mean can be used with prior grades before R2. Bounds use past errors. Actual grades may fall outside them.",
                 )
             )
         columns = {
@@ -459,8 +466,7 @@ def uploads(model):
 
 
 def weekly_page():
-    st.header(tr("Апталық журнал", "Weekly journal"))
-    week = st.radio(tr("Апта", "Week"), [3, 7, 15], key="intl_week")
+    week = st.radio(tr("Апта", "Week"), [3, 7, 15], key="intl_week", horizontal=True)
     columns = {
         k: tr(*v)
         for k, v in {
@@ -499,7 +505,6 @@ def weekly_page():
 
 
 def evaluation(model):
-    st.header(tr("Модель сапасы", "Model quality"))
     data = read("public_metrics.json")
     stage = stage_selector(tr("Кезең", "Stage"), "intl_eval_stage")
     info = data["stages"][stage]
@@ -565,22 +570,29 @@ def evaluation(model):
     )
 
 
-def main():
-    dark = st.sidebar.toggle(tr("Қараңғы тақырып", "Dark theme"), key="intl_dark")
-    st.markdown(build_theme_css(dark), unsafe_allow_html=True)
-    st.title("AIU Grade Forecast")
-    st.caption(
-        tr(
-            "Студенттің қорытынды бағасын болжау · 0–100 балл",
-            "Student final-grade forecast · 0–100 points",
-        )
-    )
+def main(navigation, model):
     pages = [
         tr("Қолмен енгізу", "Manual forecast"),
         tr("Бағаларды жүктеу", "Upload grades"),
         tr("Апталық журнал", "Weekly journal"),
         tr("Модель сапасы", "Model quality"),
     ]
-    page = st.sidebar.radio(tr("Бөлім", "Section"), range(4), format_func=lambda i: pages[i], key="intl_nav")
-    model = bundle((ROOT / "artifacts/forecast.json").stat().st_mtime_ns)
+    with navigation:
+        page = st.radio(
+            tr("Бөлім", "Section"),
+            range(4),
+            format_func=lambda i: pages[i],
+            key="intl_nav",
+            label_visibility="collapsed",
+        )
+    subtitles = [
+        tr(
+            "Platonus журналындағы рейтингтерді енгізіңіз.",
+            "Enter the period ratings from your Platonus gradebook.",
+        ),
+        tr("Жеке кестені немесе дайын мысалды таңдаңыз.", "Choose a gradebook or explore a sample forecast."),
+        tr("Апта бойынша бағалар мен қатысуды салыстырыңыз.", "Compare marks and attendance by week."),
+        tr("Тесттегі болжам қателерін салыстырыңыз.", "Compare prediction errors on the test set."),
+    ]
+    st.markdown(page_heading_html("AIU Grade Forecast", pages[page], subtitles[page]), unsafe_allow_html=True)
     [lambda: manual(model), lambda: uploads(model), weekly_page, lambda: evaluation(model)][page]()

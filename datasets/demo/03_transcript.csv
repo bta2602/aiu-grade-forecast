@@ -1,0 +1,19 @@
+﻿course;semester;status;r1;r2;final_grade;other_r1
+Intro Алгоритмдер;1;completed;70;77;75;
+Intro Деректер қоры;1;completed;71;78;76;
+Intro Статистика;1;completed;72;79;77;
+Intro Python;1;completed;73;80;78;
+Intro Web;1;completed;74;81;79;
+Intro English;1;completed;75;82;80;
+Lab Алгоритмдер;2;completed;80;84;83;
+Lab Деректер қоры;2;completed;81;85;84;
+Lab Статистика;2;completed;82;86;85;
+Lab Python;2;completed;83;87;86;
+Lab Web;2;completed;84;88;87;
+Lab English;2;completed;85;89;88;
+Алгоритмдер;3;in_progress;75;;;82.0
+Деректер қоры;3;in_progress;92;;;78.6
+Статистика;3;in_progress;68;;;83.4
+Python;3;in_progress;84;;;80.2
+Web;3;in_progress;77;;;81.6
+English;3;in_progress;89;;;79.2

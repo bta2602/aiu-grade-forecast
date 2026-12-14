@@ -23,8 +23,7 @@ def decode_bundle(content: bytes):
     if bundle["version"] != 1:
         raise ValueError("Неподдерживаемая версия обученной модели")
     models = [*bundle["stages"].values(), *bundle.get("history_stages", {}).values()]
-    if "context_early" in bundle:
-        models.append(bundle["context_early"])
+    models.extend(bundle[k] for k in ("context_early", "combined_early") if k in bundle)
     for model in models:
         if model["name"] == "catboost":
             model["estimator"] = CatBoostRegressor().load_model(blob=base64.b64decode(model.pop("cbm")))
@@ -66,15 +65,16 @@ def _inputs(bundle, r1, r2, prior_average, other_r1=None):
         values.append(prior_average)
     if other_r1 is not None:
         value = _validate_grade(other_r1)
-        if r2 is None and not history_used and "context_early" in bundle:
+        variant = "combined" if history_used else "context"
+        if r2 is None and f"{variant}_early" in bundle:
             values.append(value)
-            return stage, "context", values
+            return stage, variant, values
     return stage, "history" if history_used else "base", values
 
 
 def _model(bundle, stage, variant):
-    if variant == "context":
-        return bundle["context_early"]
+    if variant in ("context", "combined"):
+        return bundle[f"{variant}_early"]
     return bundle["history_stages" if variant == "history" else "stages"][stage]
 
 
@@ -105,8 +105,8 @@ def _outcome(stage, variant, model, values, raw):
         "stage": stage,
         "model": model["name"],
         "status": status,
-        "history_used": variant == "history",
-        "context_used": variant == "context",
+        "history_used": variant in ("history", "combined"),
+        "context_used": variant in ("context", "combined"),
         "interval": interval,
         "review_flag": flag,
         "guidance": guidance,
@@ -135,7 +135,15 @@ def predict_batch(bundle, records):
 def predict(bundle, r1, r2=None, *, prior_average=None, other_r1=None):
     """Explain the raw final grade at the early stage and the raw exam score at the late stage."""
     stage, variant, values = _inputs(bundle, r1, r2, prior_average, other_r1)
-    names = FEATURES[stage] + {"history": ["prior_average"], "context": ["other_r1"], "base": []}[variant]
+    names = (
+        FEATURES[stage]
+        + {
+            "history": ["prior_average"],
+            "context": ["other_r1"],
+            "combined": ["prior_average", "other_r1"],
+            "base": [],
+        }[variant]
+    )
     x = np.array([values], dtype=float)
     model = _model(bundle, stage, variant)
     raw = float(score_matrix(model, x)[0])

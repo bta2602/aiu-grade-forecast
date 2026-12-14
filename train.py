@@ -356,6 +356,8 @@ def add_guidance(data, bundle, artifacts):
         for stage, model in bundle.get(key, {}).items():
             model["guidance"] = decoded[key][stage]["guidance"]
     bundle["context_early"] = decoded["context_early"]
+    if "combined_early" in decoded:
+        bundle["combined_early"] = decoded["combined_early"]
     write_json(Path(artifacts) / "guidance.json", stats)
     write_json(Path(artifacts) / "forecast.json", bundle)
 

@@ -71,6 +71,29 @@
         "missed": 2
       }
     },
+    "early_combined": {
+      "radius": 8.106243704785697,
+      "calibration_n": 2137,
+      "test_n": 2212,
+      "shown_n": 2212,
+      "coverage": 0.8743218806509946,
+      "mae": 4.087794793793688,
+      "validation_mae": 3.537657770084456,
+      "within5": 1574,
+      "low_mae": 65.51154771574554,
+      "screen": {
+        "weights": [
+          -0.044886745718385745
+        ],
+        "cutoff": -2.468771014511216,
+        "train_low": 138,
+        "test_n": 2212,
+        "test_low": 7,
+        "hits": 5,
+        "false_alerts": 119,
+        "missed": 2
+      }
+    },
     "late_base": {
       "radius": 6.363469431308403,
       "calibration_n": 2106,
@@ -119,5 +142,6 @@
         "missed": 4
       }
     }
-  }
+  },
+  "combined_training_rows": 21887
 }

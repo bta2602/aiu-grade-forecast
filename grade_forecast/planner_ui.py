@@ -21,6 +21,9 @@ def context_comparison(bundle):
         t("Р1 и другие предметы", "Р1 және басқа пәндер", "R1 and other courses"),
         t("Р1 и история", "Р1 және оқу тарихы", "R1 and prior grades"),
     ]
+    if "combined_early" in bundle:
+        models.append(bundle["combined_early"])
+        labels.append(t("Р1, история и другие", "Р1, тарих және өзге Р1", "Both inputs"))
     for col, model, label in zip(st.columns(len(models)), models, labels):
         stats = model["guidance"]
         col.metric(label, f"MAE {stats['mae']:.2f}")
@@ -35,7 +38,7 @@ def context_comparison(bundle):
 
 
 def other_input(bundle, r2, prior):
-    if r2 is not None or prior is not None or "context_early" not in bundle:
+    if r2 is not None or ("combined_early" if prior is not None else "context_early") not in bundle:
         return None
     return st.number_input(
         t("Средний Р1 по другим предметам", "Басқа пәндердің орташа Р1 балы", "Other courses’ R1 mean"),
@@ -57,7 +60,7 @@ def show_guidance(result):
     g = result.get("guidance")
     if not g:
         return
-    with st.container(border=True):
+    with st.container(border=True, key="campus_interval"):
         if result["context_used"]:
             st.caption(
                 t(
@@ -390,6 +393,7 @@ def plan(r1, r2, result):
     )
 
 
+@st.fragment
 def planner(r1, r2, result):
     show_guidance(result)
     a, b = st.tabs(
