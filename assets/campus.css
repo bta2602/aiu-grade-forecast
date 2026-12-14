@@ -166,3 +166,52 @@
  .stApp [data-testid=stMainBlockContainer] {padding-inline:12px!important}
 }
 @media(prefers-reduced-motion:reduce){.stApp .st-key-navrail,.stApp [data-testid=stMain]{transition:none!important}}
+
+/* Components outside the default Streamlit light palette. */
+.stApp .st-key-intl_score [data-testid=stMarkdownContainer] :is(p,span,strong) {
+  color:var(--board-ink)!important
+}
+.stApp .st-key-intl_score [data-testid=stCaptionContainer] p {color:var(--board-muted)!important}
+[data-testid=stText], [data-testid=stText] *, [data-testid=stTable] :is(td,th) {
+  color:var(--campus-ink)!important
+}
+[data-testid=stExpander] details > summary,
+[data-testid=stExpander] details > summary:is(:hover,:active,:focus,:focus-visible) {
+  background:var(--control-surface)!important;
+  color:var(--campus-ink)!important
+}
+[data-testid=stExpander] details > summary:focus-visible {
+  outline:2px solid var(--focus)!important;outline-offset:-3px
+}
+[data-testid=stExpander] details > summary * {color:inherit!important}
+[data-baseweb=select] :is(div,span,svg,input) {color:var(--campus-ink)!important}
+[data-baseweb=select] svg {fill:currentColor!important}
+[data-baseweb=select] input::placeholder {color:var(--campus-muted)!important;opacity:1}
+[data-baseweb=popover]:has([role=option]) > div,
+[data-testid=stSelectboxVirtualDropdown], [role=listbox], [data-baseweb=menu],
+[data-testid=stSelectboxVirtualDropdown] [role=option], [role=listbox] [role=option] {
+  background:var(--popup-bg)!important;color:var(--campus-ink)!important
+}
+:is([role=listbox],[data-testid=stSelectboxVirtualDropdown]) [role=option]:is(:hover,:focus,[aria-selected=true]) {
+  background:var(--active-surface)!important;color:var(--campus-accent)!important
+}
+[role=option] * {color:inherit!important}
+:is([data-baseweb=tooltip],[role=tooltip]), :is([data-baseweb=tooltip],[role=tooltip]) * {
+  color:var(--campus-ink)!important;background:var(--popup-bg)!important
+}
+:is([data-baseweb=tooltip],[role=tooltip]) {border-radius:10px;box-shadow:var(--shadow-card)}
+/* Glide draws its light grid into a canvas. Adapt this layer alone and retain
+   native sorting, copy/paste and editable cells, independently per session. */
+[data-testid=stDataFrame] canvas {filter:var(--grid-filter,none)}
+[data-testid=stDataFrame] {background:var(--popup-bg);scrollbar-color:var(--campus-rule) var(--popup-bg)}
+/* Place navigation hints in the free space of the top bar, outside the rail. */
+.campus-date .nav-hint {display:none;color:var(--campus-accent);font-weight:600}
+@media(min-width:901px) {
+  .stApp:has(.st-key-rail_compact):has(.st-key-fold_desktop button:is(:hover,:focus-visible)) .hint-fold,
+  .stApp:has(.st-key-rail_compact):has(.st-key-nav_upload button:is(:hover,:focus-visible)) .hint-upload,
+  .stApp:has(.st-key-rail_compact):has(.st-key-nav_manual button:is(:hover,:focus-visible)) .hint-manual,
+  .stApp:has(.st-key-rail_compact):has(.st-key-nav_weekly button:is(:hover,:focus-visible)) .hint-weekly,
+  .stApp:has(.st-key-rail_compact):has(.st-key-nav_quality button:is(:hover,:focus-visible)) .hint-quality {
+    display:inline-flex;padding-left:12px;border-left:1px solid var(--campus-rule)
+  }
+}

@@ -67,6 +67,8 @@ def _theme_tokens(dark: bool) -> str:
   --red-bg: #4c2e3d;
   --success: #98debf;
   --success-bg: #203e37;
+  --popup-bg: #22273c;
+  --grid-filter: invert(1) hue-rotate(180deg) brightness(1.24) contrast(.88);
   --campus-ink: #f1f2fc;
   --campus-muted: #bbc0d9;
   --campus-accent: #c2c7ff;
@@ -118,6 +120,7 @@ def _theme_tokens(dark: bool) -> str:
   --red-bg: #fbe9ec;
   --success: #17674e;
   --success-bg: #e2f4ed;
+  --popup-bg: #fff;
   --campus-ink: #191c2d;
   --campus-muted: #595e75;
   --campus-accent: #4348bb;

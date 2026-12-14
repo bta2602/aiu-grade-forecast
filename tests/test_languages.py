@@ -26,7 +26,9 @@ class LanguageTests(unittest.TestCase):
                 app.button(key="nav_manual").click().run()
                 app.radio(key="intl_stage").set_value("late").run()
                 self.assertFalse(app.exception)
-                self.assertTrue(any("78.44" in m.value for m in app.metric))
+                self.assertTrue(
+                    any(("78.44" if language == "en" else "78,44") in m.value for m in app.metric)
+                )
                 app.button(key="nav_upload").click().run()
                 for scenario in ("01_early", "02_exam", "03_transcript"):
                     app.selectbox(key="demo_scenario").set_value(scenario).run()

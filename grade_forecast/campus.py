@@ -8,7 +8,7 @@ from html import escape
 import streamlit as st
 
 from grade_forecast.examples import SCENARIOS, example_bytes
-from grade_forecast.planner_ui import t
+from grade_forecast.planner_ui import decimal_text, t
 from grade_forecast.ui_theme import (
     brand_header_html,
     build_theme_css,
@@ -56,6 +56,8 @@ def parsed_upload(name, payload, select_sheet):
 
 
 def _route(key):
+    if key != "weekly":
+        st.session_state.pop("_editor_base", None)
     st.session_state.page = key
     if key != "upload":
         st.session_state.pop("_last_table", None)
@@ -80,7 +82,16 @@ def _keep_selections():
             st.session_state[key] = st.session_state[key]
 
 
+def _retain_local_inputs():
+    # Streamlit normally retires keys for widgets absent on the next run.
+    # Retain only local form values, never file uploaders or computed tables.
+    for key in list(st.session_state):
+        if key.startswith(("intl_", "plan_")) or key in ("other_r1", "mc1", "mc2", "demo_scenario"):
+            st.session_state[key] = st.session_state[key]
+
+
 def shell():
+    _retain_local_inputs()
     page = st.session_state.get("page", "upload")
     dark = st.session_state.get("dark_theme", False)
     rail = st.session_state.get("rail", "auto")
@@ -98,7 +109,6 @@ def shell():
                     expand if compact else collapse,
                     icon=":material/chevron_right:" if compact else ":material/chevron_left:",
                     key="fold_" + size,
-                    help=expand if compact else collapse,
                     on_click=_set_rail,
                     args=(next_mode,),
                     width="stretch",
@@ -110,7 +120,6 @@ def shell():
                     icon=f":material/{ICONS[key]}:",
                     type="primary" if key == page else "secondary",
                     key="nav_" + key,
-                    help=t(*labels),
                     on_click=_route,
                     args=(key,),
                     width="stretch",
@@ -124,11 +133,13 @@ def shell():
     with st.container(key="campus_top"):
         stamp, language, theme = st.columns([6, 1.65, 0.55], vertical_alignment="center", gap="small")
         with stamp:
+            hints = {"fold": expand, **{key: t(*labels) for key, labels in PAGES.items()}}
             st.markdown(
                 '<div class="campus-date"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="3" y="5" width="18" height="16" rx="4"/><path d="M7 3v5M17 3v5M3 11h18"/></svg>'
                 + date.today().strftime("%d.%m.%Y")
                 + " · "
                 + t("Личный кабинет", "Жеке кабинет", "My workspace")
+                + "".join(f'<span class="nav-hint hint-{k}">{escape(v)}</span>' for k, v in hints.items())
                 + "</div>",
                 unsafe_allow_html=True,
             )
@@ -285,7 +296,7 @@ def preview(data):
     for name, grade in rows[["Дисциплина", "Итог"]].itertuples(index=False, name=None):
         bars.append(
             f'<div class="grade-row"><span>{escape(str(name)) or "—"}</span>'
-            f'<i><b style="width:{float(grade):.2f}%"></b></i><strong>{grade:.2f}</strong></div>'
+            f'<i><b style="width:{float(grade):.2f}%"></b></i><strong>{decimal_text(f"{grade:.2f}")}</strong></div>'
         )
     st.markdown(
         '<section class="grade-preview"><h3>' + heading + "</h3>" + "".join(bars) + "</section>",

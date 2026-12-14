@@ -224,14 +224,14 @@ def transcript_context(frame, mapping):
 
     _, terms = _transcript_terms(frame)
     names = frame[mapping["course"]].map(_name)
-    if names.eq("").any():
-        raise ValueError("Укажи название дисциплины.")
     ratings = pd.to_numeric(frame[mapping["r1"]].map(lambda v: _text(v).replace(",", ".")), errors="coerce")
     data = pd.DataFrame({"course": names, "student": 0, "semester": terms,
                          "r1": ratings.where(ratings.between(0, 100))})
+    # Unnamed rows cannot contribute to a peer average. Report them per row below.
+    data = data.loc[names.ne("")]
     if data.duplicated(["course", "semester"]).any():
         raise ValueError("Повторяется дисциплина в одном семестре.")
-    return other_ratings(data)
+    return other_ratings(data).reindex(frame.index)
 
 
 def transcript_history(frame):
@@ -261,6 +261,8 @@ def rating_forecasts(frame, mapping, bundle, *, derived_history=None):
         if has_factors:
             output["_study"] = summary(dict(zip(FACTORS, extra, strict=True)))
         try:
+            if mapping.get("course") and not _name(course):
+                raise ValueError("Укажи название дисциплины.")
             r1 = _score(first, "Р1")
             r2 = _score(second, "Р2") if _text(second) else None
             if _text(previous):
@@ -269,7 +271,9 @@ def rating_forecasts(frame, mapping, bundle, *, derived_history=None):
                 prior = _score(derived_history.at[number], "Средний балл прошлых семестров")
             else:
                 prior = None
-            other = _score(other, ALIASES["other_r1"][0]) if r2 is None and _text(other) else None
+            other = _score(other, ALIASES["other_r1"][0]) if _text(other) else None
+            if r2 is not None:
+                other = None  # Validate every supplied value, then select only stage inputs.
             pending.append((output, (r1, r2, prior, other)))
         except ValueError as exc:
             output["Статус"] = str(exc)

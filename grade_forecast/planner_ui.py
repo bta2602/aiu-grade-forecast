@@ -9,6 +9,11 @@ def t(ru, kk, en):
     return {"ru": ru, "kk": kk, "en": en}[st.session_state.get("language", "ru")]
 
 
+def decimal_text(text):
+    """Localize a formatted numeric value or arithmetic expression, never an identifier."""
+    return text.replace(".", t(",", ",", "."))
+
+
 def other_input(bundle, r2, prior):
     if r2 is not None or ("combined_early" if prior is not None else "context_early") not in bundle:
         return None
@@ -49,9 +54,9 @@ def show_guidance(result):
                     "Қорытындының болжамды аралығы",
                     "Estimated final grade range",
                 ),
-                f"{lo:.1f} – {hi:.1f}",
+                decimal_text(f"{lo:.1f} – {hi:.1f}"),
             )
-            pct = f"{100 * g['coverage']:.1f}%"
+            pct = decimal_text(f"{100 * g['coverage']:.1f}%")
             n = g["shown_n"]
             st.caption(
                 t(
@@ -100,7 +105,10 @@ def scenario(r1, r2, result):
     )
     second = r2
     if second is None:
-        second = st.slider(t("Возможный Р2", "Ықтимал Р2", "Possible R2"), 0, 100, round(r1), key="plan_r2")
+        if st.session_state.get("_scenario_r1") != r1:
+            st.session_state["_scenario_r1"] = r1
+            st.session_state["plan_r2"] = round(r1)
+        second = st.slider(t("Возможный Р2", "Ықтимал Р2", "Possible R2"), 0, 100, key="plan_r2")
     c1, c2 = st.columns(2)
     with c1:
         exam = st.slider(t("Балл за экзамен", "Емтихан балы", "Exam score"), 0, 100, 75, key="plan_exam")
@@ -129,17 +137,17 @@ def scenario(r1, r2, result):
                     "Орташа 50 үшін ең төменгі Р2",
                     "Minimum R2 to average 50",
                 ),
-                f"{100 - r1:.2f}",
+                decimal_text(f"{100 - r1:.2f}"),
             )
         return
     a, b = st.columns(2)
     a.metric(
         t("Итог по сценарию", "Сценарий нәтижесі", "Scenario final"),
-        "—" if values["final"] is None else f"{values['final']:.2f}",
+        "—" if values["final"] is None else decimal_text(f"{values['final']:.2f}"),
     )
     b.metric(
         t("Минимум за экзамен для цели", "Мақсатқа қажет емтихан балы", "Exam needed for target"),
-        "—" if values["required"] is None else f"{values['required']:.2f}",
+        "—" if values["required"] is None else decimal_text(f"{values['required']:.2f}"),
     )
     if values["final"] is None:
         st.warning(
@@ -159,9 +167,9 @@ def scenario(r1, r2, result):
             ),
             icon="ℹ️",
         )
-        st.write(f"0.30 × {r1:g} + 0.30 × {second:g} + 0.40 × 100 = {best:.2f}")
+        st.write(decimal_text(f"0.30 × {r1:g} + 0.30 × {second:g} + 0.40 × 100 = {best:.2f}"))
     elif values["final"] is not None:
-        st.caption(f"0.30 × {r1:g} + 0.30 × {second:g} + 0.40 × {exam} = {values['final']:.2f}")
+        st.caption(decimal_text(f"0.30 × {r1:g} + 0.30 × {second:g} + 0.40 × {exam} = {values['final']:.2f}"))
     if result["exam_score"] is not None and values["required"] is not None:
         diff = values["required"] - result["exam_score"]
         st.caption(
@@ -170,7 +178,7 @@ def scenario(r1, r2, result):
                 "Қажетті балл мен емтихан болжамының айырмасы",
                 "Required score minus predicted exam",
             )
-            + f"  {diff:+.2f}"
+            + decimal_text(f"  {diff:+.2f}")
         )
     if st.checkbox(
         t(
@@ -217,7 +225,7 @@ def scenario(r1, r2, result):
                         "Айырма сақталса, емтихан балы",
                         "Exam with the same gap",
                     ),
-                    f"{past_exam:.2f}",
+                    decimal_text(f"{past_exam:.2f}"),
                 )
                 if past["final"] is None:
                     st.warning(
@@ -234,7 +242,7 @@ def scenario(r1, r2, result):
                             "Айырма сақталса, қорытынды балл",
                             "Final with the same gap",
                         ),
-                        f"{past['final']:.2f}",
+                        decimal_text(f"{past['final']:.2f}"),
                     )
 
 
@@ -286,7 +294,7 @@ def plan(r1, r2, result):
     if r2 is not None:
         st.write(
             t("Изменение рейтинга за два периода", "Екі кезеңдегі рейтинг өзгерісі", "Change between periods")
-            + f"  {r2 - r1:+.2f}"
+            + decimal_text(f"  {r2 - r1:+.2f}")
         )
     mins = round(60 * (hours or 0) / (courses or 1))
     tips = {
@@ -326,6 +334,12 @@ def plan(r1, r2, result):
             "Use short study sessions with breaks. Start with the most demanding topic.",
         ),
         "time": t(
+            "При равном распределении на предмет остаётся меньше минуты в неделю.",
+            "Уақытты тең бөлгенде бір пәнге аптасына бір минуттан аз уақыт қалады.",
+            "An equal split leaves less than a minute per course this week.",
+        )
+        if mins == 0
+        else t(
             f"При равном распределении времени на предмет доступно около {mins} мин. в неделю.",
             f"Уақытты тең бөлгенде бір пәнге аптасына шамамен {mins} минут тиеді.",
             f"An equal split gives about {mins} study minutes per course this week.",
@@ -386,8 +400,11 @@ def show_journal(marks, week):
     spread = summary["spread"]
     a, b, c = st.columns(3)
     a.metric(t("Пропуски «н»", "«н» белгілері", "Absences «н»"), summary["absences"])
-    b.metric(t("Разброс (σ)", "Шашырау (σ)", "Spread (σ)"), "—" if spread is None else f"{spread:.1f}")
-    c.metric(t("Динамика", "Өзгеріс", "Change"), "—" if delta is None else f"{delta:+.1f}")
+    b.metric(
+        t("Разброс (σ)", "Шашырау (σ)", "Spread (σ)"),
+        "—" if spread is None else decimal_text(f"{spread:.1f}"),
+    )
+    c.metric(t("Динамика", "Өзгеріс", "Change"), "—" if delta is None else decimal_text(f"{delta:+.1f}"))
     st.caption(
         t(
             f"Сравнение недель 1–{week // 2} и {week // 2 + 1}–{week}. Усредняются изменения по видам занятий с оценками в обеих частях. Это описание журнала, без дополнительного штрафа.",

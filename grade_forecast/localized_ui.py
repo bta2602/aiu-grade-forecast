@@ -12,7 +12,13 @@ from grade_forecast.campus import offer_context, parsed_upload, preview, upload_
 from grade_forecast.engagement import FACTOR_LABELS, TIPS
 from grade_forecast.examples import FACTORS
 from grade_forecast.model import predict
-from grade_forecast.planner_ui import other_input, planner, show_journal, t
+from grade_forecast.planner_ui import (
+    decimal_text,
+    other_input,
+    planner,
+    show_journal,
+    t,
+)
 from grade_forecast.ui_theme import band_bars_html, kpi_grid_html
 from grade_forecast.uploads import (
     ALIASES,
@@ -243,8 +249,60 @@ def stage_selector(label, key):
     return st.radio(label, list(stages), format_func=stages.get, key=key, horizontal=True)
 
 
+def _localized_cells(frame, precision):
+    # Styler display values preserve numeric sorting and leave the CSV data untouched.
+    decimals = t(",", ",", ".")
+    return frame.style.format(precision=precision, decimal=decimals, na_rep="—")
+
+
+def grid(frame, *, precision=3, **kwargs):
+    # Leave room for the horizontal scrollbar below the last visible row.
+    st.dataframe(_localized_cells(frame, precision), height=56 + 35 * min(len(frame), 10), **kwargs)
+
+
+def table(frame):
+    st.table(_localized_cells(frame, 4))
+
+
+def bar_chart(data, category, measure):
+    dark = st.session_state.get("dark_theme", False)
+    ink = "#f1f2fc" if dark else "#191c2d"
+    line = "#525b7b" if dark else "#d6d9ec"
+    axis = {"labelColor": ink, "titleColor": ink, "domainColor": line, "tickColor": line, "gridColor": line}
+    label_expr = "datum.label"
+    if st.session_state.get("language") != "en":
+        label_expr = (
+            "replace(datum.label, ',', ' ')" if measure == "count" else "replace(datum.label, '.', ',')"
+        )
+    st.vega_lite_chart(
+        data,
+        {
+            "background": "transparent",
+            "mark": {"type": "bar", "color": "#a4abff" if dark else "#5257c8"},
+            "encoding": {
+                "x": {
+                    "field": category,
+                    "type": "nominal",
+                    "sort": None,
+                    "title": None,
+                    "axis": {"labelAngle": 0},
+                },
+                "y": {
+                    "field": measure,
+                    "type": "quantitative",
+                    "title": None,
+                    "axis": {"labelExpr": label_expr},
+                },
+            },
+            "config": {"axis": axis, "view": {"stroke": None}},
+        },
+        theme=None,
+        width="stretch",
+    )
+
+
 def pct(x):
-    return f"{x:.1f}".replace(".", t(",", ",", ".")) + "%"
+    return decimal_text(f"{x:.1f}") + "%"
 
 
 def accuracy(g):
@@ -327,7 +385,7 @@ def manual(model):
             if p["final_grade"] is not None:
                 st.metric(
                     t("Прогноз итоговой оценки", "Қорытынды баға болжамы", "Predicted final grade"),
-                    f"{p['final_grade']:.2f} / 100",
+                    decimal_text(f"{p['final_grade']:.2f} / 100"),
                 )
             else:
                 st.metric(t("Итог", "Қорытынды", "Final"), "—")
@@ -341,7 +399,7 @@ def manual(model):
             if r2 is not None:
                 st.caption(
                     t("Прогноз экзамена", "Емтихан болжамы", "Predicted exam")
-                    + f" · {p['exam_score']:.2f} / 100"
+                    + decimal_text(f" · {p['exam_score']:.2f} / 100")
                 )
             else:
                 st.caption(
@@ -358,7 +416,7 @@ def manual(model):
                     (quality_label(), accuracy(g), f"{g['within5']} / {g['test_n']}"),
                     (
                         "MAE",
-                        f"{g['mae']:.2f}",
+                        decimal_text(f"{g['mae']:.2f}"),
                         t("Средняя ошибка, баллы", "Орташа қате, балл", "Mean error in points"),
                     ),
                 ]
@@ -396,7 +454,7 @@ def manual(model):
                 "SHAP contributions plus the base value give the raw forecast. In stage two this explains the exam.",
             )
         )
-        st.table(
+        table(
             pd.DataFrame(
                 [(t("Базовое значение", "Бастапқы мән", "Base value"), e["base"])]
                 + [(names[k], v) for k, v in e["contributions"].items()],
@@ -407,7 +465,9 @@ def manual(model):
         if r2 is not None:
             st.latex(r"\hat G=0.30R_1+0.30R_2+0.40\hat E")
             st.write(
-                f"0.30 × {r1:g} + 0.30 × {r2:g} + 0.40 × {p['exam_score']:.4f} ≈ {p['formula_grade']:.2f}"
+                decimal_text(
+                    f"0.30 × {r1:g} + 0.30 × {r2:g} + 0.40 × {p['exam_score']:.4f} ≈ {p['formula_grade']:.2f}"
+                )
             )
 
 
@@ -491,9 +551,9 @@ def uploads(model):
             )
             st.caption(
                 t(
-                    "Одна строка на неделю и предмет. «н» даёт ноль за пропуск, «н.п.» и пустые ячейки пропускаются.",
-                    "Бір пәннің бір аптасына бір жол. «н» — нөл, «н.п.» және бос ұяшық есепке алынбайды.",
-                    "Use one row per course and week. «н» scores zero. «н.п.» and blank cells are skipped.",
+                    "Одна строка на неделю и предмет. «н» даёт ноль за пропуск, «н.п.» / a/np и пустые ячейки пропускаются.",
+                    "Бір пәннің бір аптасына бір жол. «н» — нөл, «н.п.» / a/np және бос ұяшық есепке алынбайды.",
+                    "Use one row per course and week. «н» scores zero. «н.п.» / a/np and blank cells are skipped.",
                 )
             )
         else:
@@ -528,17 +588,23 @@ def uploads(model):
         ):
             options = [None, *frame.columns]
             skip = t("Пропустить", "Өткізу", "Skip")
+            factors = guess_columns(frame, FACTORS) if not weekly else {}
+            labels = {
+                col: t(*FACTOR_LABELS[col.casefold()]) for col in frame.columns if col.casefold() in FACTORS
+            }
             columns = st.columns(3)
             for i, field in enumerate(fields):
                 mapping[field] = columns[i % 3].selectbox(
                     translated(ALIASES[field][0]),
                     options,
                     index=options.index(guessed[field]),
-                    format_func=lambda v: v or skip,
+                    format_func=lambda v: labels.get(v, v) or skip,
                     key=f"map_{weekly}_{field}_{identifier}_{sheet}",
                 )
             if not weekly:
-                mapping.update(guess_columns(frame, FACTORS))
+                # Explicit grade mappings take precedence over inferred planning fields.
+                taken = set(mapping.values())
+                mapping.update({k: col if col not in taken else None for k, col in factors.items()})
                 st.caption(
                     t(
                         "Поля плана определяются по заголовкам. Для стресса, усталости и трудностей с началом укажите 1 или 0.",
@@ -546,9 +612,7 @@ def uploads(model):
                         "Planning columns are detected by header. Use 1 or 0 for stress, fatigue and difficulty starting.",
                     )
                 )
-                st.write(
-                    " · ".join(f"{col} — {t(*FACTOR_LABELS[k])}" for k in FACTORS if (col := mapping[k]))
-                )
+                st.write(" · ".join(t(*FACTOR_LABELS[k]) for k in FACTORS if mapping[k]))
         assigned = [v for v in mapping.values() if v is not None]
         if len(set(assigned)) != len(assigned):
             raise ValueError("Каждому назначению нужен отдельный столбец.")
@@ -565,6 +629,7 @@ def uploads(model):
             ):
                 history = transcript_history(frame)
             frame, mapping = offer_context(frame, mapping, f"{identifier}_{sheet}")
+        if not weekly:
             ongoing = ongoing_courses(frame)
             if ongoing is not None and st.checkbox(
                 t("Только текущие дисциплины", "Тек ағымдағы пәндер", "Current courses only"),
@@ -586,7 +651,7 @@ def uploads(model):
                     (t("Прогноз готов", "Болжам дайын", "Forecast ready"), len(ready), ""),
                     (
                         t("Средний итог", "Орташа балл", "Mean grade"),
-                        f"{ready.mean():.2f}" if len(ready) else "—",
+                        decimal_text(f"{ready.mean():.2f}") if len(ready) else "—",
                         "",
                     ),
                 ]
@@ -614,18 +679,14 @@ def uploads(model):
         ]
         ordered = [k for k in first if k in result] + [k for k in result if k not in first]
         shown = display_table(result[ordered])
-        columns = {
-            translated(field): st.column_config.NumberColumn(format="%.2f")
-            for field in ("Итог", "Экзамен", "Нижняя граница", "Верхняя граница")
-            if translated(field) in shown
-        }
+        columns = {}
         columns[translated("Статус")] = st.column_config.TextColumn(width=215)
         visible = (
             shown.drop(columns=[translated("Экзамен")])
             if "Экзамен" in result and result["Экзамен"].isna().all()
             else shown
         )
-        st.dataframe(visible, hide_index=True, width="stretch", column_config=columns)
+        grid(visible, hide_index=True, width="stretch", column_config=columns, precision=2)
         if has_plan:
             with st.expander(t("План по предметам", "Пәндер бойынша жоспар", "Study plan by course")):
                 advice = t("Рекомендации", "Ұсыныстар", "Suggestions")
@@ -634,7 +695,7 @@ def uploads(model):
                     for name, message in shown[[subject, advice]].itertuples(index=False, name=None):
                         st.text(f"{name or '—'}  ·  {message or '—'}")
                 else:
-                    st.dataframe(shown[[subject, advice]], hide_index=True, width="stretch")
+                    grid(shown[[subject, advice]], hide_index=True, width="stretch")
         st.download_button(
             t("Скачать результаты CSV", "Нәтижені жүктеу", "Download results"),
             results_csv(shown, course_column=translated("Дисциплина"), decimal=t(",", ",", ".")),
@@ -664,8 +725,8 @@ def weekly_page():
                 pct(weekly_pct(horizon, "predicted")),
                 t("Перекрёстная проверка", "Айқас тексеріс", "Cross-validation"),
             ),
-            ("MAE", f"{stats['mae']:.2f}", "Ridge"),
-            ("RMSE", f"{stats['rmse']:.2f}", "Ridge"),
+            ("MAE", decimal_text(f"{stats['mae']:.2f}"), "Ridge"),
+            ("RMSE", decimal_text(f"{stats['rmse']:.2f}"), "Ridge"),
         ]
     )
     st.caption(
@@ -678,18 +739,27 @@ def weekly_page():
     fields = ("lecture", "lab", "self_work")
     st.caption(
         t(
-            "Вводите оценки от 0 до 100. «н» даёт ноль, «н.п.» и пустое поле исключаются.",
-            "0–100 балын енгізіңіз. «н» нөлге тең, «н.п.» мен бос ұяшық есепке алынбайды.",
-            "Enter 0–100. «н» counts as zero. «н.п.» and blank cells are ignored.",
+            "Вводите оценки от 0 до 100. «н» даёт ноль, «н.п.» / a/np и пустое поле исключаются.",
+            "0–100 балын енгізіңіз. «н» нөлге тең, «н.п.» / a/np мен бос ұяшық есепке алынбайды.",
+            "Enter 0–100. «н» counts as zero. «н.п.» / a/np and blank cells are ignored.",
         )
     )
-    frame = pd.DataFrame({k: [""] * week for k in fields}, index=range(1, week + 1))
+    # The editor sends deltas against a stable base. Keep the latest full journal
+    # separately so a changed horizon, language, or page can rebuild that base.
+    journal = st.session_state.setdefault(
+        "_journal", pd.DataFrame({k: [""] * 15 for k in fields}, index=range(1, 16))
+    )
+    identity = (week, st.session_state.get("language"))
+    if st.session_state.get("_editor_base", (None,))[0] != identity:
+        st.session_state["_editor_base"] = (identity, journal.iloc[:week].copy())
+    frame = st.session_state["_editor_base"][1]
     edited = st.data_editor(
         frame,
         key=f"editor_{week}",
         width="stretch",
         column_config={k: st.column_config.TextColumn(translated(ALIASES[k][0])) for k in fields},
     )
+    journal.iloc[:week] = edited.to_numpy()
     mc1 = st.number_input(translated("РК1"), 0.0, 100.0, 75.0, key="mc1") if week >= 7 else None
     mc2 = st.number_input(translated("РК2"), 0.0, 100.0, 80.0, key="mc2") if week >= 15 else None
     try:
@@ -700,12 +770,15 @@ def weekly_page():
                 t("Введите хотя бы одну оценку.", "Кемінде бір баға енгізіңіз.", "Enter at least one mark.")
             )
         else:
-            st.metric(t("Итоговый прогноз", "Қорытынды болжам", "Predicted final"), f"{p['prediction']:.2f}")
+            st.metric(
+                t("Итоговый прогноз", "Қорытынды болжам", "Predicted final"),
+                decimal_text(f"{p['prediction']:.2f}"),
+            )
             show_journal(marks, week)
             with st.expander(t("Признаки модели", "Модель белгілері", "Model inputs")):
                 names = {k: translated(ALIASES[k][0]) for k in (*fields, "mc1", "mc2")}
                 names["zero_share"] = t("Доля нулей", "Нөлдер үлесі", "Zero share")
-                st.table(pd.DataFrame({names[k]: [v] for k, v in p["features"].items()}))
+                table(pd.DataFrame({names[k]: [v] for k, v in p["features"].items()}))
     except ValueError as exc:
         error(exc)
 
@@ -728,7 +801,13 @@ def evaluation(model):
     for label, m in variants:
         g = m.get("guidance")
         if g:
-            items.append((label, accuracy(g), f"±5 · {g['within5']} / {g['test_n']}  ·  MAE {g['mae']:.2f}"))
+            items.append(
+                (
+                    label,
+                    accuracy(g),
+                    decimal_text(f"±5 · {g['within5']} / {g['test_n']}  ·  MAE {g['mae']:.2f}"),
+                )
+            )
     st.subheader(quality_label())
     if items:
         cards(items)
@@ -749,7 +828,7 @@ def evaluation(model):
         "model": t("Модель", "Модель", "Model"),
         "label": t("Диапазон", "Диапазон", "Band"),
     }
-    st.dataframe(
+    grid(
         pd.DataFrame(
             [
                 {
@@ -780,11 +859,14 @@ def evaluation(model):
     bands = info["errors"]["final_bands"]
     st.markdown(
         band_bars_html(
-            [{"label": b["label"], "value": b["mae"], "display": f"{b['mae']:.2f}"} for b in bands]
+            [
+                {"label": b["label"], "value": b["mae"], "display": decimal_text(f"{b['mae']:.2f}")}
+                for b in bands
+            ]
         ),
         unsafe_allow_html=True,
     )
-    st.dataframe(pd.DataFrame(bands).rename(columns=metrics).round(2), hide_index=True, width="stretch")
+    grid(pd.DataFrame(bands).rename(columns=metrics).round(2), hide_index=True, width="stretch")
     st.warning(
         t(
             "В тесте всего семь итогов ниже 50. На них ошибка особенно велика. Прогноз не определяет допуск.",
@@ -799,22 +881,34 @@ def evaluation(model):
             "Large errors and rating effects",
         )
     ):
-        st.dataframe(
+        grid(
             pd.DataFrame(info["errors"]["examples"])
+            .dropna(axis=1, how="all")
             .rename(
                 columns={
+                    "r1": translated("Р1"),
+                    "r2": translated("Р2"),
                     "actual": t("Факт", "Нақты", "Actual"),
                     "predicted": t("Прогноз", "Болжам", "Forecast"),
                     "absolute_error": t("Ошибка", "Қате", "Error"),
                 }
             )
             .round(2),
+            precision=2,
             hide_index=True,
         )
         st.write(
             t("Средний модуль вклада SHAP", "SHAP үлесінің орташа модулі", "Mean absolute SHAP contribution")
         )
-        st.bar_chart(pd.Series(info["catboost_shap"]["mean_abs_effect"], name="SHAP"), color="#797ce2")
+        effects = info["catboost_shap"]["mean_abs_effect"]
+        rating_labels = {"r1": translated("Р1"), "r2": translated("Р2")}
+        bar_chart(
+            pd.DataFrame(
+                {"rating": [rating_labels.get(k, k) for k in effects], "SHAP": list(effects.values())}
+            ),
+            "rating",
+            "SHAP",
+        )
     with st.expander(
         t(
             "Распределение оценок в обучающей выборке",
@@ -822,7 +916,7 @@ def evaluation(model):
             "Training grade distribution",
         )
     ):
-        st.bar_chart(pd.DataFrame(data["eda"]["histogram"]).set_index("label"), color="#797ce2")
+        bar_chart(pd.DataFrame(data["eda"]["histogram"]), "label", "count")
     st.subheader(t("Недельная модель", "Апталық тексеріс", "Weekly validation"))
     rows = []
     for h in read("weekly.json")["horizons"]:
@@ -836,7 +930,7 @@ def evaluation(model):
             )
     weekly = pd.DataFrame(rows)
     weekly["model"] = weekly["model"].map(translated)
-    st.dataframe(weekly.rename(columns=metrics).round(2), hide_index=True, width="stretch")
+    grid(weekly.rename(columns=metrics).round(2), hide_index=True, width="stretch")
     with st.expander(t("Математические формулы", "Математикалық формулалар", "Mathematical formulas")):
         for formula in [
             r"\hat y_{base,early}=R_1,\quad \hat E_{base,late}=(R_1+R_2)/2",

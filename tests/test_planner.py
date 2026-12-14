@@ -107,7 +107,7 @@ class PlanningTests(unittest.TestCase):
         before = [m.value for m in app.metric]
         app.checkbox(key="plan_compare").set_value(True).run()
         app.number_input(key="plan_gap").set_value(-5.0).run()
-        self.assertIn("75.50", [m.value for m in app.metric])
+        self.assertIn("75,50", [m.value for m in app.metric])
         app.number_input(key="plan_gap").set_value(40.0).run()
         self.assertEqual(before, [m.value for m in app.metric])
         app.number_input(key="plan_gap").set_value(-30.0).run()
