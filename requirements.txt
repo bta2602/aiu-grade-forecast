@@ -2,7 +2,7 @@ numpy==2.2.6
 pandas==2.2.3
 scikit-learn==1.7.2
 catboost==1.2.8
-streamlit==1.51.0
+streamlit==1.56.0
 matplotlib==3.10.7
 joblib==1.5.2
 openpyxl==3.1.5

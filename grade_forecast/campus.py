@@ -7,7 +7,7 @@ from html import escape
 
 import streamlit as st
 
-from grade_forecast.examples import SCENARIOS, example_bytes
+from grade_forecast.examples import SCENARIOS, example_bytes, weekly_bytes
 from grade_forecast.planner_ui import decimal_text, t
 from grade_forecast.ui_theme import (
     brand_header_html,
@@ -150,6 +150,7 @@ def shell():
                 format_func={"ru": "Русский", "kk": "Қазақша", "en": "English"}.get,
                 key="language",
                 on_change=_keep_selections,
+                filter_mode=None,
                 label_visibility="collapsed",
             )
         with theme:
@@ -175,10 +176,7 @@ def shell():
 
 
 def upload_choices(weekly, template):
-    if weekly:
-        left = st.container()
-    else:
-        left, right = st.columns([1.06, 1], gap="medium")
+    left, right = st.columns([1.06, 1], gap="medium")
     with left, st.container(border=True, key="campus_file"):
         st.markdown(
             panel_header_html(
@@ -201,7 +199,31 @@ def upload_choices(weekly, template):
             key=f"template_{weekly}",
         )
     chosen = None
-    if not weekly:
+    if weekly:
+        with right, st.container(border=True, key="campus_demos"):
+            st.markdown(
+                panel_header_html(
+                    t("Недельный пример", "Апталық мысал", "Weekly demo"),
+                    t("3 предмета · 15 недель", "3 пән · 15 апта", "3 courses · 15 weeks"),
+                ),
+                unsafe_allow_html=True,
+            )
+            demo = st.toggle(
+                t("Показать пример", "Мысалды көрсету", "Show example"),
+                key="intl_week_demo",
+                disabled=file is not None,
+            )
+            st.download_button(
+                t("Скачать пример", "Мысалды жүктеу", "Download example"),
+                weekly_bytes(),
+                "app_weekly.csv",
+                "text/csv",
+                icon=":material/download:",
+                on_click="ignore",
+            )
+            if demo and file is None:
+                return "app_weekly.csv", weekly_bytes(), "weekly"
+    else:
         with right, st.container(border=True, key="campus_demos"):
             st.markdown(
                 panel_header_html(
@@ -223,6 +245,7 @@ def upload_choices(weekly, template):
                 placeholder=t("Выберите сценарий", "Сценарий таңдаңыз", "Choose a scenario"),
                 key="demo_scenario",
                 disabled=file is not None,
+                filter_mode=None,
                 label_visibility="collapsed",
             )
             if file is not None:

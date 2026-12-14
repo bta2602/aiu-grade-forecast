@@ -10,6 +10,7 @@ from unittest.mock import patch
 from openpyxl import Workbook
 from streamlit.testing.v1 import AppTest
 
+from grade_forecast.examples import example_bytes, weekly_bytes
 from grade_forecast.model import (
     DEFAULT_ARTIFACTS,
     load_bundle,
@@ -73,6 +74,35 @@ class GradebookTests(unittest.TestCase):
     def setUpClass(cls):
         cls.bundle = load_bundle()
         cls.weekly = json.loads((DEFAULT_ARTIFACTS / "weekly.json").read_text(encoding="utf-8-sig"))
+
+    def test_checkpoints_are_distinct_from_ratings(self):
+        frame = read_grade_file("demo.csv", example_bytes("02_exam", defense=True))
+        mapping = guess_columns(frame, ALIASES)
+        result = rating_forecasts(frame, mapping, self.bundle)
+        self.assertEqual(result.loc[0, ["РК1", "Р1", "РК2", "Р2"]].tolist(), [79, 75, 83, 80])
+        frame.loc[:, "mc1"] = "0"
+        changed = rating_forecasts(frame, mapping, self.bundle)
+        self.assertEqual(changed.at[0, "РК1"], 0)
+        self.assertEqual(changed.at[0, "Итог"], result.at[0, "Итог"])
+
+    def test_weekly_demo_hides_later_results(self):
+        frame = read_grade_file("demo.csv", weekly_bytes(defense=True))
+        mapping = guess_columns(frame, ALIASES)
+        for week, count, expected in [(3, 8, 78.15), (7, 20, 78.11), (15, 43, 79.72)]:
+            output = weekly_forecasts(frame, mapping, self.weekly, week)
+            self.assertEqual(len(output), 3)
+            self.assertEqual(output.at[0, "Отметок"], count)
+            self.assertAlmostEqual(output.at[0, "Итог"], expected, places=2)
+            self.assertEqual(output.at[0, "РК1"], 77 if week >= 7 else None)
+            self.assertEqual(output.at[0, "Р1"], 73 if week >= 7 else None)
+            self.assertEqual(output.at[0, "РК2"], 83 if week == 15 else None)
+            self.assertEqual(output.at[0, "Р2"], 79 if week == 15 else None)
+
+    def test_weekly_file_is_separate_from_builtin_demo(self):
+        file = Path(__file__).resolve().parents[1] / "datasets/demo/04_weekly.csv"
+        data = file.read_bytes().replace(b"\r\n", b"\n")
+        self.assertEqual(data, weekly_bytes(defense=True))
+        self.assertNotEqual(data, weekly_bytes())
 
     def test_cp1251_csv_stages_and_invalid_rows(self):
         data = (

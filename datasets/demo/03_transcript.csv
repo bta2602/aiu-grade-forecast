@@ -1,19 +1,19 @@
-﻿course;r1;semester;status;final_grade;classes_held;absences;tasks_due;tasks_done;study_hours;stress;fatigue;hard_to_start
-Intro Алгоритмдер;74;1;completed;77;32;4;11;10;6;1;1;0
-Intro Деректер қоры;75;1;completed;78;34;0;12;10;7;0;0;1
-Intro Статистика;76;1;completed;79;30;1;10;10;2;0;0;0
-Intro Желілер;77;1;completed;80;32;2;11;10;3;1;0;0
-Intro Математика;78;1;completed;81;34;3;12;10;4;0;1;0
-Intro Физика;79;1;completed;82;30;4;10;10;5;0;0;0
-Lab Алгоритмдер;78;2;completed;81;34;0;12;10;7;0;0;1
-Lab Деректер қоры;79;2;completed;82;30;1;10;10;2;0;0;0
-Lab Статистика;80;2;completed;83;32;2;11;10;3;1;0;0
-Lab Желілер;81;2;completed;84;34;3;12;10;4;0;1;0
-Lab Математика;82;2;completed;85;30;4;10;10;5;0;0;0
-Lab Физика;83;2;completed;86;32;0;11;10;6;1;0;1
-Алгоритмдер;77;3;in_progress;;14;1;5;5;2;0;0;0
-Деректер қоры;94;3;in_progress;;16;2;6;5;3;1;0;0
-Статистика;70;3;in_progress;;18;3;7;5;4;0;1;0
-Желілер;86;3;in_progress;;14;4;5;5;5;0;0;0
-Математика;79;3;in_progress;;16;0;6;5;6;1;0;1
-Физика;91;3;in_progress;;18;1;7;5;7;0;0;0
+﻿course;r1;mc1;semester;status;final_grade;classes_held;absences;tasks_due;tasks_done;study_hours;stress;fatigue;hard_to_start
+Intro Алгоритмдер;74;76;1;completed;77;32;4;11;10;6;1;1;0
+Intro Деректер қоры;75;77;1;completed;78;34;0;12;10;7;0;0;1
+Intro Статистика;76;78;1;completed;79;30;1;10;10;2;0;0;0
+Intro Желілер;77;79;1;completed;80;32;2;11;10;3;1;0;0
+Intro Математика;78;80;1;completed;81;34;3;12;10;4;0;1;0
+Intro Физика;79;81;1;completed;82;30;4;10;10;5;0;0;0
+Lab Алгоритмдер;78;80;2;completed;81;34;0;12;10;7;0;0;1
+Lab Деректер қоры;79;81;2;completed;82;30;1;10;10;2;0;0;0
+Lab Статистика;80;82;2;completed;83;32;2;11;10;3;1;0;0
+Lab Желілер;81;83;2;completed;84;34;3;12;10;4;0;1;0
+Lab Математика;82;84;2;completed;85;30;4;10;10;5;0;0;0
+Lab Физика;83;85;2;completed;86;32;0;11;10;6;1;0;1
+Алгоритмдер;77;79;3;in_progress;;14;1;5;5;2;0;0;0
+Деректер қоры;94;89;3;in_progress;;16;2;6;5;3;1;0;0
+Статистика;70;72;3;in_progress;;18;3;7;5;4;0;1;0
+Желілер;86;81;3;in_progress;;14;4;5;5;5;0;0;0
+Математика;79;81;3;in_progress;;16;0;6;5;6;1;0;1
+Физика;91;86;3;in_progress;;18;1;7;5;7;0;0;0

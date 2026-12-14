@@ -87,7 +87,7 @@ class CampusTests(unittest.TestCase):
 
     def test_demo_uploads(self):
         self.assertEqual(list(EXAMPLES), ["01_early", "02_exam", "03_transcript"])
-        self.assertEqual(set(EXAMPLES), {p.stem for p in DEMO.glob("*.csv")})
+        self.assertEqual(set(EXAMPLES) | {"04_weekly"}, {p.stem for p in DEMO.glob("*.csv")})
         for key in EXAMPLES:
             builtin = example(key)
             defense = (DEMO / (key + ".csv")).read_bytes()

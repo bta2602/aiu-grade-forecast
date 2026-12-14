@@ -10,7 +10,7 @@ import streamlit as st
 
 from grade_forecast.campus import offer_context, parsed_upload, preview, upload_choices
 from grade_forecast.engagement import FACTOR_LABELS, TIPS
-from grade_forecast.examples import FACTORS
+from grade_forecast.examples import APP_COURSES, FACTORS, WEEK_FIELDS, weekly_rows
 from grade_forecast.model import predict
 from grade_forecast.planner_ui import (
     decimal_text,
@@ -186,7 +186,7 @@ def diagnostic(message):
     numbers = re.findall(r"\d+", message)
     if numbers:
         row = f"{translated('Строка')} {numbers[0]}"
-        control = translated("РК" + numbers[-1])
+        control = translated(("РК" if "РК" in message else "Р") + numbers[-1])
         if "две записи" in message:
             return row + tr(f" — {numbers[-1]}-апта қайталанды.", f" — duplicate week {numbers[-1]}.")
         if "Противоречивые" in message:
@@ -473,12 +473,14 @@ def manual(model):
 
 def template(weekly):
     fields = (
-        ["course", "week", "lecture", "lab", "self_work", "mc1", "mc2"]
+        list(WEEK_FIELDS)
         if weekly
         else [
             "course",
             "r1",
             "r2",
+            "mc1",
+            "mc2",
             "semester",
             "status",
             "final_grade",
@@ -495,7 +497,9 @@ def study_details(result):
     if not any(details):
         return False
     result[t("Посещаемость, %", "Қатысу, %", "Attendance, %")] = details.map(lambda d: d.get("attendance"))
-    result[t("Долги", "Қалған жұмыс", "Pending tasks")] = details.map(lambda d: d.get("pending"))
+    result[t("Несданные задания", "Қалған тапсырмалар", "Pending tasks")] = details.map(
+        lambda d: d.get("pending")
+    )
     result[t("Часы подготовки", "Дайындық сағаты", "Study hours")] = details.map(
         lambda d: d.get("study_hours")
     )
@@ -503,7 +507,7 @@ def study_details(result):
         lambda d: " · ".join(t(*TIPS[k]) for k in d.get("tips", ()))
     )
     attendance = result[t("Посещаемость, %", "Қатысу, %", "Attendance, %")].dropna()
-    pending = result[t("Долги", "Қалған жұмыс", "Pending tasks")].dropna()
+    grades = result["Итог"].dropna()
     cards(
         [
             (t("Дисциплины", "Пәндер", "Courses"), len(result), t("В таблице", "Кестеде", "In table")),
@@ -513,9 +517,9 @@ def study_details(result):
                 t("По предметам", "Пәндер бойынша", "Across courses"),
             ),
             (
-                t("Несданные задания", "Қалған тапсырмалар", "Pending tasks"),
-                int(pending.sum()) if len(pending) else "—",
-                t("Всего", "Барлығы", "Total"),
+                t("Средний итог", "Орташа балл", "Mean grade"),
+                decimal_text(f"{grades.mean():.2f}") if len(grades) else "—",
+                t("По готовым прогнозам", "Дайын болжамдар", "Available forecasts"),
             ),
         ]
     )
@@ -527,6 +531,40 @@ def study_details(result):
         )
     )
     return True
+
+
+def show_details(shown, extra, has_plan):
+    @st.dialog(t("Подробности прогноза", "Болжам туралы мәлімет", "Forecast details"), width="large")
+    def dialog():
+        if "Нижняя граница" in extra:
+            st.write(
+                t(
+                    "Нижняя и верхняя границы показывают диапазон итоговой оценки по прошлым ошибкам модели. Фактическая оценка может выйти за его пределы.",
+                    "Төменгі және жоғарғы шектер бұрынғы қателерден алынған болжам аралығын көрсетеді. Нақты баға осы аралықтан шығуы мүмкін.",
+                    "The lower and upper bounds use past prediction errors. The actual final grade may fall outside this range.",
+                )
+            )
+        if has_plan:
+            st.write(
+                t(
+                    "Несданные задания — сколько работ осталось к сроку. Часы подготовки — время на предмет за неделю. Эти данные используются только для рекомендаций.",
+                    "Қалған тапсырмалар — мерзімі келген, бірақ тапсырылмаған жұмыстар. Дайындық сағаты — пәнге аптасына бөлінген уақыт. Бұл мәліметтер ұсыныстарға ғана әсер етеді.",
+                    "Pending tasks are due assignments not yet submitted. Study hours are weekly hours per course. Both inform suggestions only.",
+                )
+            )
+        subject = translated("Дисциплина")
+        advice = t("Рекомендации", "Ұсыныстар", "Suggestions")
+        cols = [subject] + [translated(k) for k in extra if k != "Строка" and k != advice]
+        grid(shown[cols], hide_index=True, width="stretch", precision=2)
+        if has_plan and advice in shown:
+            st.subheader(t("План по предметам", "Пәндер бойынша жоспар", "Study plan by course"))
+            if len(shown) <= 12:
+                for name, message in shown[[subject, advice]].itertuples(index=False, name=None):
+                    st.text(f"{name or '—'}  ·  {message or '—'}")
+            else:
+                grid(shown[[subject, advice]], hide_index=True, width="stretch")
+
+    dialog()
 
 
 def uploads(model):
@@ -572,12 +610,12 @@ def uploads(model):
         frame, sheet = parsed_upload(
             name,
             payload,
-            lambda sheets: st.selectbox(t("Лист книги", "Парақ", "Sheet"), sheets, key=f"sheet_{identifier}"),
+            lambda sheets: st.selectbox(
+                t("Лист книги", "Парақ", "Sheet"), sheets, filter_mode=None, key=f"sheet_{identifier}"
+            ),
         )
         fields = (
-            ["course", "week", "lecture", "lab", "self_work", "mc1", "mc2"]
-            if weekly
-            else ["course", "r1", "r2", "prior_average", "other_r1"]
+            list(WEEK_FIELDS) if weekly else ["course", "r1", "r2", "mc1", "mc2", "prior_average", "other_r1"]
         )
         guessed = guess_columns(frame, fields)
         mapping = {}
@@ -597,6 +635,7 @@ def uploads(model):
                 mapping[field] = columns[i % 3].selectbox(
                     translated(ALIASES[field][0]),
                     options,
+                    filter_mode=None,
                     index=options.index(guessed[field]),
                     format_func=lambda v: labels.get(v, v) or skip,
                     key=f"map_{weekly}_{field}_{identifier}_{sheet}",
@@ -668,34 +707,39 @@ def uploads(model):
             )
         preview(result)
         accuracy_note()
-        first = [
+        main = [
             "Дисциплина",
+            "РК1",
+            "Р1",
+            "РК2",
+            "Р2",
             "Итог",
             "Экзамен",
             "Точность ±5, %",
             t("Посещаемость, %", "Қатысу, %", "Attendance, %"),
-            t("Долги", "Қалған жұмыс", "Pending tasks"),
             "Статус",
         ]
-        ordered = [k for k in first if k in result] + [k for k in result if k not in first]
-        shown = display_table(result[ordered])
-        columns = {}
-        columns[translated("Статус")] = st.column_config.TextColumn(width=215)
-        visible = (
-            shown.drop(columns=[translated("Экзамен")])
-            if "Экзамен" in result and result["Экзамен"].isna().all()
-            else shown
+        for field in ("РК1", "Р1", "РК2", "Р2"):
+            if field not in result:
+                result[field] = None
+        main = [k for k in main if k in result and (k != "Экзамен" or result[k].notna().any())]
+        extra = [k for k in result if k not in main and not result[k].isna().all()]
+        shown = display_table(result[main + extra])
+        visible = shown[[translated(k) for k in main]].copy()
+        for label in ("РК1", "Р1", "РК2", "Р2"):
+            key = translated(label)
+            if visible[key].isna().all():
+                visible[key] = "—"
+        grid(visible, hide_index=True, width="stretch", precision=2)
+        st.caption(
+            t(
+                "РК — рубежный контроль, Р — рейтинг за период. Прочерк означает, что оценка пока неизвестна.",
+                "РК — межелік бақылау, Р — кезең рейтингі. Сызықша бағаның әлі белгісіз екенін көрсетеді.",
+                "MC is the checkpoint mark. R is the period rating. A dash means the mark is unavailable.",
+            )
         )
-        grid(visible, hide_index=True, width="stretch", column_config=columns, precision=2)
-        if has_plan:
-            with st.expander(t("План по предметам", "Пәндер бойынша жоспар", "Study plan by course")):
-                advice = t("Рекомендации", "Ұсыныстар", "Suggestions")
-                subject = translated("Дисциплина")
-                if len(shown) <= 12:
-                    for name, message in shown[[subject, advice]].itertuples(index=False, name=None):
-                        st.text(f"{name or '—'}  ·  {message or '—'}")
-                else:
-                    grid(shown[[subject, advice]], hide_index=True, width="stretch")
+        if st.button(t("Подробнее", "Толығырақ", "Details"), icon=":material/info:", key="details"):
+            show_details(shown, extra, has_plan)
         st.download_button(
             t("Скачать результаты CSV", "Нәтижені жүктеу", "Download results"),
             results_csv(shown, course_column=translated("Дисциплина"), decimal=t(",", ",", ".")),
@@ -744,24 +788,57 @@ def weekly_page():
             "Enter 0–100. «н» counts as zero. «н.п.» / a/np and blank cells are ignored.",
         )
     )
+    demo = st.toggle(t("Демо-журнал", "Үлгі журнал", "Demo journal"), key="intl_demo_journal")
+    if demo:
+        rows = [row for row in weekly_rows() if row["course"] == APP_COURSES[0]]
+        st.caption(
+            t(
+                "Учебный пример Python. Ваши записи сохранены.",
+                "Python пәнінің мысалы. Өз жазбаларыңыз сақталды.",
+                "Python example. Your own entries are preserved.",
+            )
+        )
     # The editor sends deltas against a stable base. Keep the latest full journal
     # separately so a changed horizon, language, or page can rebuild that base.
     journal = st.session_state.setdefault(
-        "_journal", pd.DataFrame({k: [""] * 15 for k in fields}, index=range(1, 16))
+        "_demo_marks" if demo else "_journal",
+        pd.DataFrame({k: [""] * 15 for k in fields}, index=range(1, 16))
+        if not demo
+        else pd.DataFrame(rows, columns=fields, index=range(1, 16)).astype(str),
     )
-    identity = (week, st.session_state.get("language"))
+    identity = (week, st.session_state.get("language"), demo)
     if st.session_state.get("_editor_base", (None,))[0] != identity:
         st.session_state["_editor_base"] = (identity, journal.iloc[:week].copy())
     frame = st.session_state["_editor_base"][1]
     edited = st.data_editor(
         frame,
-        key=f"editor_{week}",
+        key=f"demo_editor_{week}" if demo else f"editor_{week}",
         width="stretch",
         column_config={k: st.column_config.TextColumn(translated(ALIASES[k][0])) for k in fields},
     )
     journal.iloc[:week] = edited.to_numpy()
-    mc1 = st.number_input(translated("РК1"), 0.0, 100.0, 75.0, key="mc1") if week >= 7 else None
-    mc2 = st.number_input(translated("РК2"), 0.0, 100.0, 80.0, key="mc2") if week >= 15 else None
+    mc1 = (
+        st.number_input(
+            translated("РК1"),
+            0.0,
+            100.0,
+            float(rows[6]["mc1"]) if demo else 75.0,
+            key="intl_demo_mc1" if demo else "mc1",
+        )
+        if week >= 7
+        else None
+    )
+    mc2 = (
+        st.number_input(
+            translated("РК2"),
+            0.0,
+            100.0,
+            float(rows[14]["mc2"]) if demo else 80.0,
+            key="intl_demo_mc2" if demo else "mc2",
+        )
+        if week >= 15
+        else None
+    )
     try:
         marks = edited.to_dict("list")
         p = predict_weekly(data, week, marks, mc1, mc2)

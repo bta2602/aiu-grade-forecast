@@ -251,13 +251,14 @@ def rating_forecasts(frame, mapping, bundle, *, derived_history=None):
         raise ValueError("Укажи столбец с рейтингом первого периода (Р1).")
     rows = []
     pending = []
-    fields = ("course", "r1", "r2", "prior_average", "other_r1")
+    fields = ("course", "r1", "r2", "prior_average", "other_r1", "mc1", "mc2")
     has_factors = any(mapping.get(k) for k in FACTORS)
-    for number, course, first, second, previous, other, *extra in _records(
+    for number, course, first, second, previous, other, mc1, mc2, *extra in _records(
         frame, mapping, fields + FACTORS if has_factors else fields
     ):
         course = _text(course)
         output = {"Строка": number, "Дисциплина": course, "Этап": None, "Итог": None, "Экзамен": None}
+        output.update({"РК1": None, "Р1": None, "РК2": None, "Р2": None})
         if has_factors:
             output["_study"] = summary(dict(zip(FACTORS, extra, strict=True)))
         try:
@@ -265,6 +266,10 @@ def rating_forecasts(frame, mapping, bundle, *, derived_history=None):
                 raise ValueError("Укажи название дисциплины.")
             r1 = _score(first, "Р1")
             r2 = _score(second, "Р2") if _text(second) else None
+            output.update({"Р1": r1, "Р2": r2})
+            for key, raw in (("РК1", mc1), ("РК2", mc2)):
+                if _text(raw):
+                    output[key] = _score(raw, key)
             if _text(previous):
                 prior = _score(previous, "Средний балл прошлых семестров")
             elif derived_history is not None and pd.notna(derived_history.at[number]):
@@ -310,8 +315,13 @@ def weekly_forecasts(frame, mapping, report, horizon):
             raise ValueError(f"Для этого прогноза нужен столбец с оценкой за РК{1 if week == 7 else 2}.")
     results = []
     for course, group in frame.groupby(frame[mapping["course"]].map(_text), sort=False):
-        output = {"Строка": int(group.index[0]), "Дисциплина": course, "Этап": f"Неделя {horizon}",
-                  "Итог": None, "Отметок": None}
+        output = {
+            "Строка": int(group.index[0]),
+            "Дисциплина": course,
+            "Этап": f"Неделя {horizon}",
+            "Итог": None,
+            "Отметок": None,
+        }
         try:
             if not course:
                 raise ValueError("Укажи название дисциплины.")
@@ -320,7 +330,8 @@ def weekly_forecasts(frame, mapping, report, horizon):
             marks = {activity: [None] * horizon for activity in COMPONENT_WEIGHTS}
             written = set()
             controls = {}
-            fields = ("week", *COMPONENT_WEIGHTS, "mc1", "mc2")
+            milestones = (("mc1", 7), ("r1", 7), ("mc2", 15), ("r2", 15))
+            fields = ("week", *COMPONENT_WEIGHTS, *(key for key, _ in milestones))
             for number, week_value, *values in _records(group, mapping, fields):
                 try:
                     week = float(_text(week_value).replace(",", "."))
@@ -334,26 +345,32 @@ def weekly_forecasts(frame, mapping, report, horizon):
                 if week in written:
                     raise ValueError(f"Строка {number}. У дисциплины две записи за неделю {week}.")
                 written.add(week)
-                for activity, raw in zip(COMPONENT_WEIGHTS, values[:-2], strict=True):
+                for activity, raw in zip(COMPONENT_WEIGHTS, values[: len(COMPONENT_WEIGHTS)], strict=True):
                     value = _text(raw).lower()
                     if value not in ("", "н", "н.п.", "a/np"):
                         value = _score(value, f"Балл «{ALIASES[activity][0]}» за неделю {week}")
                     marks[activity][week - 1] = value
-                for (field, cutoff), raw in zip((("mc1", 7), ("mc2", 15)), values[-2:], strict=True):
+                for (field, cutoff), raw in zip(milestones, values[len(COMPONENT_WEIGHTS) :], strict=True):
                     if horizon < cutoff:
                         continue
                     cell_val = _text(raw)
                     if cell_val:
                         parsed = _score(cell_val, ALIASES[field][0])
                         if field in controls and not math.isclose(controls[field], parsed, abs_tol=1e-9):
-                            raise ValueError(f"Строка {number}. Противоречивые значения для {ALIASES[field][0]}.")
+                            raise ValueError(
+                                f"Строка {number}. Противоречивые значения для {ALIASES[field][0]}."
+                            )
                         controls[field] = parsed
             for field, week in (("mc1", 7), ("mc2", 15)):
                 if horizon >= week and field not in controls:
                     raise ValueError(f"Добавь строку за неделю {week} с баллом за {ALIASES[field][0]}.")
-            result = predict_weekly(report, horizon, marks, **controls)
+            for field, _ in milestones:
+                output[ALIASES[field][0]] = controls.get(field)
+            result = predict_weekly(report, horizon, marks, controls.get("mc1"), controls.get("mc2"))
             output["Итог"], output["Отметок"] = result["prediction"], result["observations"]
-            output["Статус"] = "Прогноз готов" if result["prediction"] is not None else "Нет оценок к выбранной неделе"
+            output["Статус"] = (
+                "Прогноз готов" if result["prediction"] is not None else "Нет оценок к выбранной неделе"
+            )
         except ValueError as exc:
             output["Статус"] = str(exc)
         results.append(output)
