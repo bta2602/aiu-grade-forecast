@@ -800,15 +800,18 @@ p, li, span, label, [data-testid="stMarkdownContainer"] {{
   -webkit-text-fill-color: var(--campus-muted) !important;
 }}
 
-[data-testid="stNumberInput"] button {{
+[data-testid="stNumberInput"] button[data-testid^="stNumberInputStep"] {{
   background-color: var(--control-surface) !important;
   color: var(--campus-ink) !important;
   border-color: var(--line) !important;
 }}
 
+[data-testid="stNumberInput"] button:disabled {{
+  opacity:0.5;
+}}
+
 [data-testid="stNumberInput"] button svg {{
   color: var(--campus-ink) !important;
-  fill: currentColor !important;
 }}
 
 /* Buttons (Pill style) */

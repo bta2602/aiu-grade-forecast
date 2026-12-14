@@ -48,12 +48,14 @@
 [data-testid="stMain"] [data-testid="stVerticalBlock"]:has(> [data-testid="stElementContainer"].st-key-intl_upload_kind) {padding:16px 22px; gap:8px}
 [data-testid="stMain"] [data-testid="stWidgetLabel"] p {font-weight:540;font-size:13px}
 [data-testid="stMain"] [data-testid="stFileUploaderDropzone"] {height:auto!important; min-height:100px; padding:14px!important; border-radius:16px!important; flex-wrap:nowrap; gap:8px}
+[data-testid="stFileUploaderDropzone"] {align-items:center!important}
 [data-testid="stFileUploaderDropzoneInstructions"] {min-width:0!important; flex:1!important; margin:0!important}
 [data-testid="stFileUploaderDropzoneInstructions"] > div {font-size:0!important}
 [data-testid="stFileUploaderDropzoneInstructions"] > div > span {display:none!important}
 [data-testid="stFileUploaderDropzoneInstructions"] > div::after {content:var(--drop-tip);font-size:14px;color:var(--campus-muted)}
 [data-testid="stFileUploaderDropzone"] button {font-size:0!important;padding:8px 14px!important;border-radius:99px!important;min-height:38px}
-[data-testid="stFileUploaderDropzone"] button::after {content:var(--choose-file);font-size:13px;font-weight:580}
+[data-testid="stFileUploaderDropzone"] button [data-testid=stMarkdownContainer] {display:none!important}
+[data-testid="stFileUploaderDropzone"] button::after {content:var(--choose-file);font-size:13px;font-weight:580;white-space:nowrap;margin-left:6px}
 [data-testid="stFileUploaderDropzone"] button:hover {filter:brightness(.92)}
 [data-testid="stMain"] [data-testid="stFileUploaderDropzone"] button {background:#4c4eca!important;color:white!important;border:0!important}
 [data-testid="stMain"] [data-testid="stFileUploaderDropzone"] button * {color:white!important}
@@ -117,6 +119,18 @@
 .st-key-navrail [data-testid=stElementContainer]:has(.sidebar-credit) {margin-top:auto; display:var(--nav-credit)}
 .st-key-navrail .sidebar-credit {font-size:12px;line-height:1.65}
 .st-key-nav_items {gap:5px!important; padding-top:8px; border-top:1px solid var(--line)}
+/* Streamlit 1.56 wraps the icon and label inside a second flex container. */
+.stApp .st-key-navrail button > div,
+.stApp .st-key-navrail button [data-has-shortcut] {
+  width:100%!important;min-width:0;display:flex!important;align-items:center!important;
+  justify-content:var(--nav-justify)!important;gap:var(--nav-gap)!important;
+}
+.stApp .st-key-navrail button [data-has-shortcut] > span:first-child {
+  flex:0 0 21px;display:flex;justify-content:center
+}
+.stApp .st-key-navrail [data-testid=stButton] button[kind=primary] :is(span,[data-testid=stIconMaterial]) {
+  color:var(--campus-accent)!important
+}
 .st-key-navrail .st-key-fold_mobile {display:none}
 .stApp .st-key-navrail [data-testid=stButton] button {
   width:100%!important; min-height:46px!important; padding:8px 9px!important;
@@ -168,6 +182,16 @@
 @media(prefers-reduced-motion:reduce){.stApp .st-key-navrail,.stApp [data-testid=stMain]{transition:none!important}}
 
 /* Components outside the default Streamlit light palette. */
+[role=dialog][aria-modal=true] {
+  background:var(--popup-bg)!important;color:var(--campus-ink)!important;
+  border:1px solid var(--campus-edge);border-radius:20px
+}
+[role=dialog][aria-modal=true] :is(h1,h2,h3,p,button,button svg) {
+  color:var(--campus-ink)!important
+}
+[data-testid=stMetricLabel], [data-testid=stMetricLabel] :is(div,p) {
+  white-space:normal!important;overflow-wrap:anywhere;height:auto!important;line-height:1.35!important
+}
 .stApp .st-key-intl_score [data-testid=stMarkdownContainer] :is(p,span,strong) {
   color:var(--board-ink)!important
 }
@@ -186,6 +210,14 @@
 [data-testid=stExpander] details > summary * {color:inherit!important}
 [data-baseweb=select] :is(div,span,svg,input) {color:var(--campus-ink)!important}
 [data-baseweb=select] svg {fill:currentColor!important}
+[data-testid=stSelectbox] [data-baseweb=select]:not(:has(input:disabled)),
+[data-testid=stSelectbox] [data-baseweb=select]:not(:has(input:disabled)) *,
+[role=listbox] [role=option]:not([aria-disabled=true]) * {
+  cursor:pointer!important;user-select:none!important;caret-color:transparent!important
+}
+[data-testid=stSelectbox] [data-baseweb=select]:has(input:focus-visible) {
+  outline:2px solid var(--campus-accent);outline-offset:2px;border-radius:12px
+}
 [data-baseweb=select] input::placeholder {color:var(--campus-muted)!important;opacity:1}
 [data-baseweb=popover]:has([role=option]) > div,
 [data-testid=stSelectboxVirtualDropdown], [role=listbox], [data-baseweb=menu],

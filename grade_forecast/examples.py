@@ -25,7 +25,7 @@ def example_bytes(scenario, *, defense=False):
     first = (75, 92, 68, 84, 77, 89) if defense else (81, 66, 90, 73)
     second = (80, 85, 84, 78, 73, 97) if defense else (89, 72, 86, 78)
     history = scenario == "03_transcript"
-    late = scenario == "02_exam"
+    late = scenario != "01_early"
     stream = io.StringIO()
     writer = csv.writer(stream, delimiter=";", lineterminator="\n")
     fields = ["course", "r1", "mc1"]
@@ -58,6 +58,8 @@ def example_bytes(scenario, *, defense=False):
                     ("Intro " if term == 1 else "Lab ") + subject,
                     mark - 3,
                     mark - 1,
+                    mark + 3,
+                    mark + 1,
                     term,
                     "completed",
                     mark,

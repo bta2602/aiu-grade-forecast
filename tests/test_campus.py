@@ -97,7 +97,9 @@ class CampusTests(unittest.TestCase):
                 data = read_grade_file(key + ".csv", payload)
                 self.assertTrue(courses.isdisjoint(data["course"]))
                 courses.update(data["course"])
-                self.assertEqual("r2" in data, key == "02_exam")
+                marks = ["mc1", "r1"] if key == "01_early" else ["mc1", "r1", "mc2", "r2"]
+                self.assertTrue(data[marks].apply(lambda col: col.astype(float).between(0, 100)).all().all())
+                self.assertEqual("r2" in data, key != "01_early")
                 self.assertTrue(data[list(FACTORS)].notna().all().all())
                 fields = ["course", "r1", "r2", "prior_average", "other_r1"]
                 history = None
@@ -117,7 +119,7 @@ class CampusTests(unittest.TestCase):
                 if history is not None:
                     self.assertTrue(out["История учтена"].eq("Да").all())
                     self.assertTrue(np.allclose(out["Средний прошлых семестров"], mean))
-                hits = {"01_early": 1488, "02_exam": 1834, "03_transcript": 1557}[key]
+                hits = {"01_early": 1488, "02_exam": 1834, "03_transcript": 1858}[key]
                 self.assertTrue(out["Точность ±5, %"].eq(round(100 * hits / 2212, 1)).all())
 
     def test_study_factors(self):

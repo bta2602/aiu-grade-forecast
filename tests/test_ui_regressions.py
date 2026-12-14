@@ -65,6 +65,23 @@ class GradebookRegressionTests(unittest.TestCase):
             self.assertFalse(ui.exception)
             self.assertAlmostEqual(ui.dataframe[0].value["Итог"].iloc[-1], 78, places=1)
 
+    def test_demo_grades_follow_the_selected_period(self):
+        ui = app()
+        marks = ["РК1", "Р1", "РК2", "Р2"]
+        for scenario in ("01_early", "02_exam", "03_transcript"):
+            ui.selectbox(key="demo_scenario").set_value(scenario).run()
+            table = ui.dataframe[0].value
+            expected = marks[:2] if scenario == "01_early" else marks
+            self.assertEqual([key for key in marks if key in table], expected)
+            self.assertTrue(table[expected].notna().all().all())
+        self.assertEqual(table[marks].iloc[0].tolist(), [85, 83, 92, 89])
+        self.assertFalse(any(c.key.startswith("derive_context_") for c in ui.checkbox))
+        next(c for c in ui.checkbox if c.key.startswith("early_only_")).check().run()
+        self.assertNotIn("Р2", ui.dataframe[0].value)
+        self.assertTrue(any(c.key.startswith("derive_context_") for c in ui.checkbox))
+        next(c for c in ui.checkbox if c.key.startswith("early_only_")).uncheck().run()
+        self.assertEqual(ui.dataframe[0].value[marks].iloc[0].tolist(), [85, 83, 92, 89])
+
     def test_retention_and_scenario_recalculation(self):
         ui = app()
         ui.selectbox(key="demo_scenario").set_value("02_exam").run()

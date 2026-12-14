@@ -667,6 +667,15 @@ def uploads(model):
                 key=f"history_{identifier}_{sheet}",
             ):
                 history = transcript_history(frame)
+            if mapping.get("r2") and st.checkbox(
+                t(
+                    "Показать ранний прогноз без РК2 и Р2",
+                    "РК2 мен Р2 ескерілмеген ерте болжамды көрсету",
+                    "Show early forecast without MC2 and R2",
+                ),
+                key=f"early_only_{identifier}_{sheet}",
+            ):
+                mapping = dict(mapping, r2=None, mc2=None)
             frame, mapping = offer_context(frame, mapping, f"{identifier}_{sheet}")
         if not weekly:
             ongoing = ongoing_courses(frame)
@@ -719,23 +728,17 @@ def uploads(model):
             t("Посещаемость, %", "Қатысу, %", "Attendance, %"),
             "Статус",
         ]
-        for field in ("РК1", "Р1", "РК2", "Р2"):
-            if field not in result:
-                result[field] = None
-        main = [k for k in main if k in result and (k != "Экзамен" or result[k].notna().any())]
+        optional = {"РК1", "Р1", "РК2", "Р2", "Экзамен"}
+        main = [k for k in main if k in result and (k not in optional or result[k].notna().any())]
         extra = [k for k in result if k not in main and not result[k].isna().all()]
         shown = display_table(result[main + extra])
         visible = shown[[translated(k) for k in main]].copy()
-        for label in ("РК1", "Р1", "РК2", "Р2"):
-            key = translated(label)
-            if visible[key].isna().all():
-                visible[key] = "—"
         grid(visible, hide_index=True, width="stretch", precision=2)
         st.caption(
             t(
-                "РК — рубежный контроль, Р — рейтинг за период. Прочерк означает, что оценка пока неизвестна.",
-                "РК — межелік бақылау, Р — кезең рейтингі. Сызықша бағаның әлі белгісіз екенін көрсетеді.",
-                "MC is the checkpoint mark. R is the period rating. A dash means the mark is unavailable.",
+                "РК — рубежный контроль, Р — рейтинг за период. Показаны только доступные оценки.",
+                "РК — межелік бақылау, Р — кезең рейтингі. Тек белгілі бағалар көрсетілді.",
+                "MC is the checkpoint mark. R is the period rating. Only available marks are shown.",
             )
         )
         if st.button(t("Подробнее", "Толығырақ", "Details"), icon=":material/info:", key="details"):
@@ -973,6 +976,7 @@ def evaluation(model):
             .round(2),
             precision=2,
             hide_index=True,
+            width="stretch",
         )
         st.write(
             t("Средний модуль вклада SHAP", "SHAP үлесінің орташа модулі", "Mean absolute SHAP contribution")

@@ -286,6 +286,7 @@ def offer_context(frame, mapping, key):
         not mapping.get("course")
         or not mapping.get("r1")
         or mapping.get("other_r1")
+        or (mapping.get("r2") and frame[mapping["r2"]].fillna("").astype(str).str.strip().ne("").all())
         or single_transcript_columns(frame) is None
     ):
         return frame, mapping
