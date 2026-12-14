@@ -230,6 +230,8 @@ python -m unittest discover -s tests -v
 
 ## Жергілікті HTTP API
 
+[StudyHUB студент журналы](https://github.com/bta2602/DB-DT/blob/main/components/studyhub/student-journal.tsx) AIU Grade Forecast қызметімен біріктірілді. StudyHUB серверінде `STUDYHUB_FORECAST_URL` айнымалысына қызметтің негізгі мекенжайын жазыңыз. Р1 белгілі болғанда [серверлік өңдегіш](https://github.com/bta2602/DB-DT/blob/main/app/api/grade-forecast/route.ts) модельге бірінші рейтингті, бар болса екінші рейтинг пен бұрынғы орташа балды жібереді. Қызмет бапталмаса немесе жауап бермесе, StudyHUB журналдағы бағалар бойынша өз есебін көрсетеді.
+
 API қызметін жеке терминалда іске қосыңыз.
 
 ```shell
